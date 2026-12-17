@@ -5,7 +5,6 @@ import {
   AlertTriangle,
   Camera,
   CheckCircle2,
-  Eye,
   Maximize2,
   Minimize2,
   Monitor,
@@ -22,15 +21,10 @@ import {
 } from 'lucide-react';
 import { ExerciseDefinition } from '@/types/exercise';
 import { FrameEvaluation, Landmark, POSE_CONNECTIONS } from '@/types/pose';
-import { MUSCLE_GROUP_MAP } from '@/data/muscles';
 import { getPoseLandmarker, preloadPoseLandmarker } from '@/lib/vision/poseLandmarker';
 import { FormEvaluator } from '@/lib/vision/formEvaluator';
 import { AudioCoach } from '@/lib/vision/audioFeedback';
 import { saveWorkoutSession } from '@/lib/storage/sessionStore';
-import {
-  interpolateProceduralPose,
-  renderProceduralFrame,
-} from '@/lib/animation/proceduralRenderer';
 import { ProceduralDemoPlayer } from '@/components/demo/ProceduralDemoPlayer';
 
 interface WorkoutMonitorProps {
@@ -38,8 +32,6 @@ interface WorkoutMonitorProps {
 }
 
 export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
-  const muscle = MUSCLE_GROUP_MAP[exercise.muscleGroupId];
-
   const [mode, setMode] = useState<'camera' | 'video'>('camera');
   const [orientationMode, setOrientationMode] = useState<'portrait' | 'landscape'>('portrait');
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
@@ -52,7 +44,6 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
   const [isInsecureOrigin, setIsInsecureOrigin] = useState(false);
   const [rejectedNotice, setRejectedNotice] = useState<string | null>(null);
   const [audioEnabled, setAudioEnabled] = useState(true);
-  const [showGhost, setShowGhost] = useState(false);
   const [showMiniDemo, setShowMiniDemo] = useState(true);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -177,18 +168,6 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
     ) => {
       ctx.clearRect(0, 0, width, height);
 
-      // Optional ghost procedural overlay
-      if (showGhost) {
-        const ghostProgress = (performance.now() % exercise.proceduralAnimation.durationMs) / exercise.proceduralAnimation.durationMs;
-        const ghostPose = interpolateProceduralPose(exercise.proceduralAnimation, ghostProgress);
-        renderProceduralFrame(ctx, width, height, exercise.proceduralAnimation, ghostPose, {
-          accentHex: muscle.accentHex,
-          showAngles: false,
-          showMuscleGlow: true,
-          ghostMode: true,
-        });
-      }
-
       const errorJoints = new Set<number>();
       const warningJoints = new Set<number>();
       for (const issue of evalResult.issues) {
@@ -234,7 +213,7 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
         ctx.stroke();
       });
     },
-    [exercise.proceduralAnimation, muscle.accentHex, showGhost]
+    []
   );
 
   const drawSkeletonRef = useRef(drawSkeleton);
@@ -739,18 +718,6 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
                   : 'Kamera Belakang'}
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => setShowGhost((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
-              showGhost
-                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
-                : 'border-slate-700 bg-slate-800 text-slate-300'
-            }`}
-          >
-            <Eye className="h-3.5 w-3.5" />
-            Ghost Ideal
-          </button>
           <button
             type="button"
             onClick={() => setAudioEnabled((v) => !v)}
