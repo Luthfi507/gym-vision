@@ -107,6 +107,21 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
     evaluatorRef.current = new FormEvaluator(exercise.id);
     scoreSamplesRef.current = [];
     issueCountsRef.current = {};
+    sessionStartRef.current = Date.now();
+    setSavedNotice(false);
+    setRejectedNotice(null);
+    if (rejectedTimerRef.current) {
+      clearTimeout(rejectedTimerRef.current);
+      rejectedTimerRef.current = null;
+    }
+    setEvaluation({
+      repCount: 0,
+      invalidRepCount: 0,
+      phase: 'idle',
+      formScore: 100,
+      angles: {},
+      issues: [],
+    });
   }, [exercise.id]);
 
   useEffect(() => {
@@ -222,6 +237,11 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
     [exercise.proceduralAnimation, muscle.accentHex, showGhost]
   );
 
+  const drawSkeletonRef = useRef(drawSkeleton);
+  useEffect(() => {
+    drawSkeletonRef.current = drawSkeleton;
+  }, [drawSkeleton]);
+
   const runDetectionLoop = useCallback(
     async (preserveSessionStart = false) => {
       setModelStatus('loading');
@@ -288,7 +308,7 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
 
               const ctx = canvas.getContext('2d');
               if (ctx) {
-                drawSkeleton(
+                drawSkeletonRef.current(
                   ctx,
                   canvas.width,
                   canvas.height,
@@ -314,7 +334,7 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
         setIsRunning(false);
       }
     },
-    [drawSkeleton]
+    []
   );
 
   const getVideoConstraintsForOrientation = (
