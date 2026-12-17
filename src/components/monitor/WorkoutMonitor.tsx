@@ -5,21 +5,24 @@ import {
   AlertTriangle,
   Camera,
   CheckCircle2,
+  Clock,
   Maximize2,
   Minimize2,
   Monitor,
   Play,
+  Repeat,
   RotateCcw,
   Save,
   Smartphone,
   Square,
   SwitchCamera,
+  Target,
   Upload,
   Volume2,
   VolumeX,
   XCircle,
 } from 'lucide-react';
-import { ExerciseDefinition } from '@/types/exercise';
+import { ExerciseDefinition, TargetGoalType } from '@/types/exercise';
 import { FrameEvaluation, Landmark, POSE_CONNECTIONS } from '@/types/pose';
 import { getPoseLandmarker, preloadPoseLandmarker } from '@/lib/vision/poseLandmarker';
 import { FormEvaluator } from '@/lib/vision/formEvaluator';
@@ -78,6 +81,18 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
   const [showMiniDemo, setShowMiniDemo] = useState(true);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
+
+  // Target Sesi (wajib) + pilih salah satu: Target Reps atau Target Waktu
+  const [targetSetsInput, setTargetSetsInput] = useState<string>('3');
+  const [targetGoalType, setTargetGoalType] = useState<TargetGoalType>(() =>
+    exercise.isIsometric ? 'time' : 'reps'
+  );
+  const [targetRepsInput, setTargetRepsInput] = useState<string>('12');
+  const [targetTimeInput, setTargetTimeInput] = useState<string>('30');
+  const [completedSets, setCompletedSets] = useState<number>(0);
+  const [accumulatedReps, setAccumulatedReps] = useState<number>(0);
+  const [accumulatedSeconds, setAccumulatedSeconds] = useState<number>(0);
+  const [setElapsedSeconds, setSetElapsedSeconds] = useState<number>(0);
 
   const [evaluation, setEvaluation] = useState<FrameEvaluation>({
     repCount: 0,
@@ -139,6 +154,11 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
       }
     }
 
+    setTargetGoalType(exercise.isIsometric ? 'time' : 'reps');
+    setCompletedSets(0);
+    setAccumulatedReps(0);
+    setAccumulatedSeconds(0);
+    setSetElapsedSeconds(0);
     evaluatorRef.current = new FormEvaluator(exercise.id);
     scoreSamplesRef.current = [];
     issueCountsRef.current = {};
@@ -162,6 +182,14 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
   useEffect(() => {
     audioCoachRef.current.setEnabled(audioEnabled);
   }, [audioEnabled]);
+
+  useEffect(() => {
+    if (!isRunning) return;
+    const interval = setInterval(() => {
+      setSetElapsedSeconds((s) => s + 1);
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [isRunning]);
 
   useEffect(() => {
     if (!isExpanded) return;
@@ -305,10 +333,16 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
               setEvaluation(evalResult);
 
               if (landmarks.length > 0) {
-                scoreSamplesRef.current.push(evalResult.formScore);
-                for (const issue of evalResult.issues) {
-                  issueCountsRef.current[issue.message] =
-                    (issueCountsRef.current[issue.message] ?? 0) + 1;
+                const isPoseReady = !evalResult.issues.some(
+                  (i) => i.id === 'no-pose' || i.id === 'low-visibility'
+                );
+                if (isPoseReady) {
+                  scoreSamplesRef.current.push(evalResult.formScore);
+                  for (const issue of evalResult.issues) {
+                    if (issue.id === 'no-pose' || issue.id === 'low-visibility') continue;
+                    issueCountsRef.current[issue.message] =
+                      (issueCountsRef.current[issue.message] ?? 0) + 1;
+                  }
                 }
                 if (evalResult.repCompletedThisFrame) {
                   audioCoachRef.current.playRepChime();
@@ -594,6 +628,49 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
     issueCountsRef.current = {};
   };
 
+  const parsedTargetSets = Math.max(0, Number.parseInt(targetSetsInput, 10) || 0);
+  const parsedTargetReps = Math.max(0, Number.parseInt(targetRepsInput, 10) || 0);
+  const parsedTargetTime = Math.max(0, Number.parseInt(targetTimeInput, 10) || 0);
+  const activeGoalValue = targetGoalType === 'reps' ? parsedTargetReps : parsedTargetTime;
+  const isTargetValid = parsedTargetSets >= 1 && activeGoalValue >= 1;
+
+  const totalSessionReps = accumulatedReps + evaluation.repCount;
+  const totalSessionSeconds = accumulatedSeconds + setElapsedSeconds;
+  const currentSetActiveTime = exercise.isIsometric
+    ? Math.floor(evaluation.holdSeconds ?? 0)
+    : setElapsedSeconds;
+  const currentSetGoalProgress =
+    targetGoalType === 'reps' ? evaluation.repCount : currentSetActiveTime;
+  const isCurrentSetGoalMet =
+    activeGoalValue >= 1 && currentSetGoalProgress >= activeGoalValue;
+  const displayedCompletedSets = Math.min(
+    parsedTargetSets || 1,
+    completedSets + (isCurrentSetGoalMet ? 1 : 0)
+  );
+  const isAllSetsGoalMet =
+    isTargetValid &&
+    (completedSets >= parsedTargetSets ||
+      completedSets + (isCurrentSetGoalMet ? 1 : 0) >= parsedTargetSets);
+
+  const handleCompleteSet = () => {
+    setCompletedSets((prev) => prev + 1);
+    setAccumulatedReps((prev) => prev + evaluation.repCount);
+    setAccumulatedSeconds((prev) => prev + setElapsedSeconds);
+    setSetElapsedSeconds(0);
+    setSavedNotice(false);
+    setRejectedNotice(null);
+    evaluatorRef.current.reset();
+    setEvaluation({
+      repCount: 0,
+      invalidRepCount: 0,
+      phase: 'idle',
+      formScore: 100,
+      angles: {},
+      issues: [],
+    });
+    audioCoachRef.current.playRepChime();
+  };
+
   const startVideoAnalysis = async () => {
     const video = videoRef.current;
     if (!video || !videoUrl) return;
@@ -601,6 +678,10 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
     evaluatorRef.current.reset();
     scoreSamplesRef.current = [];
     issueCountsRef.current = {};
+    setCompletedSets(0);
+    setAccumulatedReps(0);
+    setAccumulatedSeconds(0);
+    setSetElapsedSeconds(0);
     setRejectedNotice(null);
     mirrorRef.current = false;
     setIsMirrored(false);
@@ -614,6 +695,10 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
     evaluatorRef.current.reset();
     scoreSamplesRef.current = [];
     issueCountsRef.current = {};
+    setCompletedSets(0);
+    setAccumulatedReps(0);
+    setAccumulatedSeconds(0);
+    setSetElapsedSeconds(0);
     setSavedNotice(false);
     setRejectedNotice(null);
     setEvaluation({
@@ -627,6 +712,14 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
   };
 
   const handleSaveSession = () => {
+    if (!isTargetValid) {
+      setErrorMsg(
+        'Target Sesi (min. 1) dan target pilihan (Reps atau Waktu min. 1) wajib diisi sebelum menyimpan.'
+      );
+      return;
+    }
+    setErrorMsg(null);
+
     const avgScore =
       scoreSamplesRef.current.length > 0
         ? Math.round(
@@ -637,12 +730,19 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
 
     const topIssues = Object.entries(issueCountsRef.current)
       .sort((a, b) => b[1] - a[1])
-      .slice(0, 3)
       .map(([msg]) => msg);
 
-    const durationSeconds = sessionStartRef.current
+    const fallbackDuration = sessionStartRef.current
       ? Math.max(1, Math.round((Date.now() - sessionStartRef.current) / 1000))
       : 10;
+    const durationSeconds =
+      totalSessionSeconds > 0 ? totalSessionSeconds : fallbackDuration;
+    const finalCompletedSets =
+      completedSets > 0
+        ? completedSets
+        : totalSessionReps > 0 || durationSeconds > 0
+          ? 1
+          : 0;
 
     saveWorkoutSession({
       id: `${exercise.id}-${Date.now()}`,
@@ -651,11 +751,16 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
       muscleGroupId: exercise.muscleGroupId,
       mode,
       timestamp: new Date().toISOString(),
-      reps: evaluation.repCount,
-      holdSeconds: evaluation.holdSeconds,
+      reps: totalSessionReps,
+      holdSeconds: exercise.isIsometric ? evaluation.holdSeconds : undefined,
       avgFormScore: avgScore,
       durationSeconds,
       topIssues,
+      targetSets: parsedTargetSets,
+      completedSets: finalCompletedSets,
+      targetGoalType,
+      targetGoalValue: activeGoalValue,
+      goalAchieved: isAllSetsGoalMet,
     });
     setSavedNotice(true);
   };
@@ -1029,10 +1134,22 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
                   Tersimpan di Riwayat!
                 </span>
               )}
+              {isRunning && (
+                <button
+                  type="button"
+                  onClick={handleCompleteSet}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-2 text-xs font-semibold text-sky-300 hover:bg-sky-500/25"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Selesai Sesi (+1)
+                </button>
+              )}
+
               <button
                 type="button"
+                disabled={!isTargetValid}
                 onClick={handleSaveSession}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-40"
               >
                 <Save className="h-3.5 w-3.5" />
                 Simpan Sesi
@@ -1041,8 +1158,162 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
           </div>
         </div>
 
-        {/* Right: Real-time Biomechanics Panel & Mini Demo */}
+        {/* Right: Target Setup, Real-time Biomechanics Panel & Mini Demo */}
         <div className="lg:col-span-4 space-y-4">
+          {/* Target Sesi (Wajib) + Pilih Salah Satu: Target Reps atau Target Waktu */}
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="inline-flex items-center gap-1.5 text-sm font-bold text-white">
+                <Target className="h-4 w-4 text-emerald-400" />
+                Target Latihan
+              </h3>
+              <span
+                className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                  isAllSetsGoalMet
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : 'bg-slate-800 text-slate-300'
+                }`}
+              >
+                Sesi: {displayedCompletedSets}/{parsedTargetSets || 0}
+              </span>
+            </div>
+
+            {/* Target Sesi (Wajib) */}
+            <div>
+              <label
+                htmlFor="target-sets-input"
+                className="flex items-center justify-between text-xs font-medium text-slate-300"
+              >
+                <span>
+                  Target Sesi / Set <span className="text-rose-400">*Wajib</span>
+                </span>
+                <span className="text-[11px] text-slate-400">min. 1</span>
+              </label>
+              <input
+                id="target-sets-input"
+                type="number"
+                min={1}
+                value={targetSetsInput}
+                onChange={(e) => setTargetSetsInput(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-semibold text-white focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+
+            {/* Pilih salah satu: Target Reps atau Target Waktu */}
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-slate-300">
+                Target Per Sesi <span className="text-slate-400">(pilih salah satu)</span>
+              </p>
+              <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-950 p-1">
+                <button
+                  type="button"
+                  onClick={() => setTargetGoalType('reps')}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
+                    targetGoalType === 'reps'
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Repeat className="h-3.5 w-3.5" />
+                  Target Reps
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTargetGoalType('time')}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
+                    targetGoalType === 'time'
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Clock className="h-3.5 w-3.5" />
+                  Target Waktu
+                </button>
+              </div>
+
+              {targetGoalType === 'reps' ? (
+                <div>
+                  <label
+                    htmlFor="target-reps-input"
+                    className="text-[11px] text-slate-400"
+                  >
+                    Jumlah Repetisi Sah per Sesi
+                  </label>
+                  <input
+                    id="target-reps-input"
+                    type="number"
+                    min={1}
+                    value={targetRepsInput}
+                    onChange={(e) => setTargetRepsInput(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-semibold text-white focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label
+                    htmlFor="target-time-input"
+                    className="text-[11px] text-slate-400"
+                  >
+                    Durasi Target per Sesi (detik)
+                  </label>
+                  <input
+                    id="target-time-input"
+                    type="number"
+                    min={1}
+                    value={targetTimeInput}
+                    onChange={(e) => setTargetTimeInput(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-semibold text-white focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+              )}
+            </div>
+
+            {!isTargetValid && (
+              <p className="text-[11px] font-medium text-rose-400">
+                Target sesi dan nilai target {targetGoalType === 'reps' ? 'reps' : 'waktu'} wajib diisi minimal 1.
+              </p>
+            )}
+
+            {/* Live Progress & Pencatatan Total Reps + Waktu */}
+            <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-400">
+                  Progress {targetGoalType === 'reps' ? 'Reps' : 'Waktu'} Sesi Ini
+                </span>
+                <span
+                  className={`font-bold ${
+                    isCurrentSetGoalMet ? 'text-emerald-400' : 'text-white'
+                  }`}
+                >
+                  {currentSetGoalProgress} / {activeGoalValue || 0}{' '}
+                  {targetGoalType === 'reps' ? 'reps' : 'detik'}
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className={`h-full transition-all ${
+                    isCurrentSetGoalMet ? 'bg-emerald-400' : 'bg-sky-400'
+                  }`}
+                  style={{
+                    width: `${
+                      activeGoalValue > 0
+                        ? Math.min(100, Math.round((currentSetGoalProgress / activeGoalValue) * 100))
+                        : 0
+                    }%`,
+                  }}
+                />
+              </div>
+              <div className="flex items-center justify-between pt-1 text-[11px] text-slate-400">
+                <span>
+                  Total Reps: <strong className="text-white">{totalSessionReps}</strong>
+                </span>
+                <span>
+                  Total Waktu: <strong className="text-white">{totalSessionSeconds}d</strong>
+                </span>
+              </div>
+            </div>
+          </div>
+
           {/* Live Feedback Card */}
           <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
             <div className="flex items-center justify-between">

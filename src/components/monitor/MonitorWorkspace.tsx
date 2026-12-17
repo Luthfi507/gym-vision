@@ -4,7 +4,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, BookOpen } from 'lucide-react';
 import { EXERCISES, EXERCISE_MAP } from '@/data/exercises';
-import { MUSCLE_GROUP_MAP } from '@/data/muscles';
+import { MUSCLE_GROUP_MAP, MUSCLE_GROUPS } from '@/data/muscles';
+import { MuscleGroupId } from '@/types/exercise';
 import { setLastMonitorExerciseId } from '@/lib/storage/sessionStore';
 import { WorkoutMonitor } from '@/components/monitor/WorkoutMonitor';
 
@@ -15,23 +16,36 @@ interface MonitorWorkspaceProps {
 }
 
 export function MonitorWorkspace({ initialExerciseId }: MonitorWorkspaceProps) {
-  const [selectedId, setSelectedId] = useState(initialExerciseId);
+  const initialExercise = EXERCISE_MAP[initialExerciseId] ?? EXERCISES[0];
+  const [selectedId, setSelectedId] = useState(initialExercise.id);
+  const [activeMuscleTab, setActiveMuscleTab] = useState<MuscleGroupId>(
+    initialExercise.muscleGroupId
+  );
+  const activeTabRef = useRef<HTMLButtonElement | null>(null);
   const activeButtonRef = useRef<HTMLButtonElement | null>(null);
   const hasMountedRef = useRef(false);
 
-  const exercise = EXERCISE_MAP[selectedId] ?? EXERCISE_MAP[initialExerciseId];
+  const exercise = EXERCISE_MAP[selectedId] ?? initialExercise;
   const muscle = MUSCLE_GROUP_MAP[exercise.muscleGroupId];
+  const filteredExercises = EXERCISES.filter(
+    (ex) => ex.muscleGroupId === activeMuscleTab
+  );
 
   useEffect(() => {
-    setSelectedId(initialExerciseId);
+    const nextEx = EXERCISE_MAP[initialExerciseId];
+    if (!nextEx) return;
+    setSelectedId(nextEx.id);
+    setActiveMuscleTab(nextEx.muscleGroupId);
   }, [initialExerciseId]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const match = window.location.pathname.match(/\/monitor\/([^/]+)\/?$/);
     const urlId = match?.[1];
-    if (urlId && EXERCISE_MAP[urlId] && urlId !== initialExerciseId) {
-      setSelectedId(urlId);
+    const urlEx = urlId ? EXERCISE_MAP[urlId] : undefined;
+    if (urlEx && urlEx.id !== initialExerciseId) {
+      setSelectedId(urlEx.id);
+      setActiveMuscleTab(urlEx.muscleGroupId);
     }
   }, [initialExerciseId]);
 
@@ -48,9 +62,23 @@ export function MonitorWorkspace({ initialExerciseId }: MonitorWorkspaceProps) {
     hasMountedRef.current = true;
   }, [exercise.id]);
 
+  useEffect(() => {
+    const tabBtn = activeTabRef.current;
+    if (tabBtn) {
+      tabBtn.scrollIntoView({
+        behavior: 'smooth',
+        inline: 'center',
+        block: 'nearest',
+      });
+    }
+  }, [activeMuscleTab]);
+
   const handleSelectExercise = (nextId: string) => {
     if (nextId === selectedId) return;
+    const nextEx = EXERCISE_MAP[nextId];
+    if (!nextEx) return;
     setSelectedId(nextId);
+    setActiveMuscleTab(nextEx.muscleGroupId);
 
     if (typeof window !== 'undefined') {
       const nextUrl = `${BASE_PATH}/monitor/${nextId}/`;
@@ -94,26 +122,59 @@ export function MonitorWorkspace({ initialExerciseId }: MonitorWorkspaceProps) {
         </Link>
       </div>
 
-      {/* Horizontal quick switch exercises — stays mounted & keeps camera active */}
-      <div className="flex gap-1.5 overflow-x-auto pb-1">
-        {EXERCISES.map((ex) => {
-          const isActive = ex.id === exercise.id;
-          return (
-            <button
-              key={ex.id}
-              ref={isActive ? activeButtonRef : null}
-              type="button"
-              onClick={() => handleSelectExercise(ex.id)}
-              className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                isActive
-                  ? 'bg-emerald-500 text-slate-950 font-bold'
-                  : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              {ex.name}
-            </button>
-          );
-        })}
+      {/* 2-level navigation: Muscle group tabs + filtered exercises */}
+      <div className="space-y-2">
+        {/* Row 1: 6 Muscle Group Tabs */}
+        <div className="flex gap-1.5 overflow-x-auto pb-1">
+          {MUSCLE_GROUPS.map((group) => {
+            const isTabActive = group.id === activeMuscleTab;
+            const hasRunningExercise = group.id === exercise.muscleGroupId;
+            return (
+              <button
+                key={group.id}
+                ref={isTabActive ? activeTabRef : null}
+                type="button"
+                onClick={() => setActiveMuscleTab(group.id)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                  isTabActive
+                    ? 'border border-slate-600 bg-slate-800 text-white shadow-sm'
+                    : 'border border-slate-800/80 bg-slate-900/60 text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+                }`}
+              >
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: group.accentHex }}
+                />
+                {group.name}
+                {hasRunningExercise && (
+                  <span className="ml-0.5 h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Row 2: Exercises filtered by active muscle group — keeps camera active */}
+        <div className="flex gap-1.5 overflow-x-auto pb-1">
+          {filteredExercises.map((ex) => {
+            const isActive = ex.id === exercise.id;
+            return (
+              <button
+                key={ex.id}
+                ref={isActive ? activeButtonRef : null}
+                type="button"
+                onClick={() => handleSelectExercise(ex.id)}
+                className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                  isActive
+                    ? 'bg-emerald-500 text-slate-950 font-bold'
+                    : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                {ex.name}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Main Live Camera & Upload Video Monitor */}
