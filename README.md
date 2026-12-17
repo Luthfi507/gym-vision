@@ -1,1 +1,87 @@
-# gym-vision
+# GymVision — AI Gym Form Monitoring & Muscle Education
+
+**GymVision** is a cross-platform **Web (PWA)** and **Mobile (Android/iOS via Capacitor)** application built with **Next.js** and **MediaPipe Pose Landmarker** (`@mediapipe/tasks-vision`). All pose inference runs **100% on-device** (WebGL/WASM) to monitor workout form in real time or from uploaded videos, paired with muscle-specific anatomy education and 2D procedural ideal-form animations.
+
+## Key Features
+
+- **Interactive Muscle Anatomy Map (Front & Back SVG)**: Explore **6 primary muscle groups** (Chest, Back, Shoulders, Arms, Legs, Core) with detailed anatomy breakdowns, biomechanical functions, sub-muscle roles, and injury prevention tips.
+- **18 Guided Gym Exercises**: 3 exercises per muscle group with step-by-step execution cues, breathing guidance, target joint angles, and common mistakes with fixes.
+- **2D Procedural Exercise Animator ("Video" Player)**: Offline-ready, keyframe-interpolated biomechanical avatar player with Play/Pause, interactive timeline scrubber, speed control (`0.5x`, `1.0x`, `1.5x`), ideal joint angle arcs, and dynamic active-muscle glow.
+- **AI Form Monitoring (Live Camera & Video Upload)**:
+  - 33-landmark MediaPipe pose detection with Exponential Moving Average (EMA) smoothing.
+  - Automated rep counting (state machine with hysteresis) and isometric hold timer (Forearm Plank).
+  - Real-time Form Score (0–100), color-coded skeleton overlay (Green/Yellow/Red per joint), optional Ghost Overlay of ideal form, and debounced Web Speech API audio coaching.
+- **Local Workout History**: Save completed sessions and review historical form scores and recurring issues locally (`localStorage`).
+
+## Tech Stack
+
+- **Framework**: Next.js 15 (App Router, Static Export `output: 'export'`) + React 19 + TypeScript
+- **Styling**: Tailwind CSS v4 + Lucide Icons
+- **Vision**: `@mediapipe/tasks-vision` (Pose Landmarker)
+- **Mobile Packaging**: Capacitor 7 (`@capacitor/core`, `@capacitor/camera`)
+- **Testing**: Vitest
+
+## Getting Started
+
+### Prerequisites
+
+- Node.js 20+ (LTS) and `npm`
+
+### Run Locally (Web)
+
+```bash
+# Install dependencies
+npm install
+
+# Start development server
+npm run dev
+```
+
+Open `http://localhost:3000` in your browser.
+
+### Verification & Build
+
+```bash
+# Type-check with TypeScript
+npm run typecheck
+
+# Run unit tests (geometry, biomechanical evaluator, procedural animator)
+npm run test
+
+# Build static production bundle (outputs to ./out)
+npm run build
+```
+
+### Build for Mobile (Android / iOS via Capacitor)
+
+```bash
+npm run build
+npx cap add android   # or: npx cap add ios
+npx cap sync
+npx cap open android  # opens the native project in Android Studio
+```
+
+## Project Structure
+
+```text
+src/
+├── app/
+│   ├── page.tsx                       # Dashboard & interactive muscle anatomy map
+│   ├── muscles/[muscleId]/page.tsx    # Muscle-specific education & exercises
+│   ├── exercises/[exerciseId]/page.tsx# Exercise details & 2D procedural demo player
+│   ├── monitor/[exerciseId]/page.tsx  # Live Camera & Upload Video AI monitor
+│   └── history/page.tsx               # Local session history & form score stats
+├── components/
+│   ├── anatomy/MuscleBodyMap.tsx      # Interactive SVG anatomy body map
+│   ├── demo/ProceduralDemoPlayer.tsx  # Video-like 2D procedural animation player
+│   ├── monitor/WorkoutMonitor.tsx     # MediaPipe camera & video upload analyzer
+│   └── layout/Navbar.tsx              # Desktop header & mobile bottom navigation
+├── data/
+│   ├── muscles.ts                     # 6 muscle groups anatomical knowledge base
+│   └── exercises.ts                   # 18 exercises with education & keyframes
+├── lib/
+│   ├── vision/                        # MediaPipe loader, geometry, formEvaluator, audioCoach
+│   ├── animation/                     # 2D procedural kinematic interpolator & canvas renderer
+│   └── storage/                       # Local workout session persistence
+└── types/                             # Shared TypeScript definitions
+```

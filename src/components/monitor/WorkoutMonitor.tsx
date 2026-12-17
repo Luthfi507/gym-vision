@@ -1,0 +1,681 @@
+'use client';
+
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Camera,
+  CheckCircle2,
+  Eye,
+  FlipHorizontal,
+  Play,
+  RotateCcw,
+  Save,
+  Square,
+  Upload,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { ExerciseDefinition } from '@/types/exercise';
+import { FrameEvaluation, Landmark, POSE_CONNECTIONS } from '@/types/pose';
+import { MUSCLE_GROUP_MAP } from '@/data/muscles';
+import { getPoseLandmarker } from '@/lib/vision/poseLandmarker';
+import { FormEvaluator } from '@/lib/vision/formEvaluator';
+import { AudioCoach } from '@/lib/vision/audioFeedback';
+import { saveWorkoutSession } from '@/lib/storage/sessionStore';
+import {
+  interpolateProceduralPose,
+  renderProceduralFrame,
+} from '@/lib/animation/proceduralRenderer';
+import { ProceduralDemoPlayer } from '@/components/demo/ProceduralDemoPlayer';
+
+interface WorkoutMonitorProps {
+  exercise: ExerciseDefinition;
+}
+
+export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
+  const muscle = MUSCLE_GROUP_MAP[exercise.muscleGroupId];
+
+  const [mode, setMode] = useState<'camera' | 'video'>('camera');
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [isRunning, setIsRunning] = useState(false);
+  const [modelStatus, setModelStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [audioEnabled, setAudioEnabled] = useState(true);
+  const [showGhost, setShowGhost] = useState(false);
+  const [showMiniDemo, setShowMiniDemo] = useState(true);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState(false);
+
+  const [evaluation, setEvaluation] = useState<FrameEvaluation>({
+    repCount: 0,
+    phase: 'idle',
+    formScore: 100,
+    angles: {},
+    issues: [],
+  });
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const rafRef = useRef<number>(0);
+  const evaluatorRef = useRef<FormEvaluator>(new FormEvaluator(exercise.id));
+  const audioCoachRef = useRef<AudioCoach>(new AudioCoach());
+  const sessionStartRef = useRef<number | null>(null);
+  const scoreSamplesRef = useRef<number[]>([]);
+  const issueCountsRef = useRef<Record<string, number>>({});
+  const lastVideoTimeRef = useRef<number>(-1);
+
+  useEffect(() => {
+    evaluatorRef.current = new FormEvaluator(exercise.id);
+    scoreSamplesRef.current = [];
+    issueCountsRef.current = {};
+  }, [exercise.id]);
+
+  useEffect(() => {
+    audioCoachRef.current.setEnabled(audioEnabled);
+  }, [audioEnabled]);
+
+  const stopStream = useCallback(() => {
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    setIsRunning(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopStream();
+      if (videoUrl) URL.revokeObjectURL(videoUrl);
+    };
+  }, [stopStream, videoUrl]);
+
+  const drawSkeleton = useCallback(
+    (
+      ctx: CanvasRenderingContext2D,
+      width: number,
+      height: number,
+      landmarks: Landmark[],
+      evalResult: FrameEvaluation,
+      mirror: boolean
+    ) => {
+      ctx.clearRect(0, 0, width, height);
+
+      // Optional ghost procedural overlay
+      if (showGhost) {
+        const ghostProgress = (performance.now() % exercise.proceduralAnimation.durationMs) / exercise.proceduralAnimation.durationMs;
+        const ghostPose = interpolateProceduralPose(exercise.proceduralAnimation, ghostProgress);
+        renderProceduralFrame(ctx, width, height, exercise.proceduralAnimation, ghostPose, {
+          accentHex: muscle.accentHex,
+          showAngles: false,
+          showMuscleGlow: true,
+          ghostMode: true,
+        });
+      }
+
+      const errorJoints = new Set<number>();
+      const warningJoints = new Set<number>();
+      for (const issue of evalResult.issues) {
+        for (const j of issue.jointIndices) {
+          if (issue.severity === 'error') errorJoints.add(j);
+          else if (issue.severity === 'warning') warningJoints.add(j);
+        }
+      }
+
+      const toX = (x: number) => (mirror ? (1 - x) * width : x * width);
+      const toY = (y: number) => y * height;
+
+      // Connections
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      for (const [aIdx, bIdx] of POSE_CONNECTIONS) {
+        const a = landmarks[aIdx];
+        const b = landmarks[bIdx];
+        if (!a || !b) continue;
+        if ((a.visibility ?? 1) < 0.35 || (b.visibility ?? 1) < 0.35) continue;
+
+        const isErr = errorJoints.has(aIdx) || errorJoints.has(bIdx);
+        const isWarn = warningJoints.has(aIdx) || warningJoints.has(bIdx);
+        ctx.strokeStyle = isErr ? '#f43f5e' : isWarn ? '#f59e0b' : '#10b981';
+
+        ctx.beginPath();
+        ctx.moveTo(toX(a.x), toY(a.y));
+        ctx.lineTo(toX(b.x), toY(b.y));
+        ctx.stroke();
+      }
+
+      // Landmark circles
+      landmarks.forEach((lm, idx) => {
+        if ((lm.visibility ?? 1) < 0.4) return;
+        const isErr = errorJoints.has(idx);
+        const isWarn = warningJoints.has(idx);
+        ctx.fillStyle = isErr ? '#f43f5e' : isWarn ? '#f59e0b' : '#34d399';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(toX(lm.x), toY(lm.y), isErr ? 6.5 : 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      });
+    },
+    [exercise.proceduralAnimation, muscle.accentHex, showGhost]
+  );
+
+  const runDetectionLoop = useCallback(
+    async (mirror: boolean) => {
+      setModelStatus('loading');
+      setErrorMsg(null);
+      try {
+        const landmarker = await getPoseLandmarker();
+        setModelStatus('ready');
+        sessionStartRef.current = Date.now();
+        lastVideoTimeRef.current = -1;
+
+        const processFrame = () => {
+          const video = videoRef.current;
+          const canvas = overlayCanvasRef.current;
+
+          if (!video || !canvas) {
+            return;
+          }
+
+          if (video.readyState >= 2 && !video.paused && !video.ended) {
+            if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+              canvas.width = video.videoWidth || 640;
+              canvas.height = video.videoHeight || 480;
+            }
+
+            if (video.currentTime !== lastVideoTimeRef.current) {
+              lastVideoTimeRef.current = video.currentTime;
+              const nowMs = performance.now();
+              const result = landmarker.detectForVideo(video, nowMs);
+              const landmarks = (result.landmarks?.[0] ?? []) as Landmark[];
+              const evalResult = evaluatorRef.current.evaluate(landmarks, nowMs);
+
+              setEvaluation(evalResult);
+
+              if (landmarks.length > 0) {
+                scoreSamplesRef.current.push(evalResult.formScore);
+                for (const issue of evalResult.issues) {
+                  issueCountsRef.current[issue.message] =
+                    (issueCountsRef.current[issue.message] ?? 0) + 1;
+                }
+                if (evalResult.repCompletedThisFrame) {
+                  audioCoachRef.current.playRepChime();
+                } else if (evalResult.issues[0]?.severity === 'error') {
+                  audioCoachRef.current.speakCue(evalResult.issues[0].cue);
+                }
+              }
+
+              const ctx = canvas.getContext('2d');
+              if (ctx) {
+                drawSkeleton(ctx, canvas.width, canvas.height, landmarks, evalResult, mirror);
+              }
+            }
+          }
+
+          rafRef.current = requestAnimationFrame(processFrame);
+        };
+
+        rafRef.current = requestAnimationFrame(processFrame);
+      } catch (err) {
+        setModelStatus('error');
+        setErrorMsg(
+          err instanceof Error
+            ? `Gagal memuat MediaPipe Vision: ${err.message}`
+            : 'Gagal memuat model MediaPipe.'
+        );
+        setIsRunning(false);
+      }
+    },
+    [drawSkeleton]
+  );
+
+  const startCamera = async () => {
+    stopStream();
+    setSavedNotice(false);
+    setErrorMsg(null);
+    evaluatorRef.current.reset();
+    scoreSamplesRef.current = [];
+    issueCountsRef.current = {};
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode,
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+      }
+      setIsRunning(true);
+      await runDetectionLoop(facingMode === 'user');
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? `Tidak dapat mengakses kamera: ${err.message}`
+          : 'Izin kamera ditolak atau kamera tidak ditemukan.'
+      );
+    }
+  };
+
+  const handleVideoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    stopStream();
+    if (videoUrl) URL.revokeObjectURL(videoUrl);
+    const url = URL.createObjectURL(file);
+    setVideoUrl(url);
+    setErrorMsg(null);
+    setSavedNotice(false);
+    evaluatorRef.current.reset();
+    scoreSamplesRef.current = [];
+    issueCountsRef.current = {};
+  };
+
+  const startVideoAnalysis = async () => {
+    const video = videoRef.current;
+    if (!video || !videoUrl) return;
+    stopStream();
+    evaluatorRef.current.reset();
+    scoreSamplesRef.current = [];
+    issueCountsRef.current = {};
+    video.currentTime = 0;
+    await video.play();
+    setIsRunning(true);
+    await runDetectionLoop(false);
+  };
+
+  const handleResetSession = () => {
+    evaluatorRef.current.reset();
+    scoreSamplesRef.current = [];
+    issueCountsRef.current = {};
+    setSavedNotice(false);
+    setEvaluation({
+      repCount: 0,
+      phase: 'idle',
+      formScore: 100,
+      angles: {},
+      issues: [],
+    });
+  };
+
+  const handleSaveSession = () => {
+    const avgScore =
+      scoreSamplesRef.current.length > 0
+        ? Math.round(
+            scoreSamplesRef.current.reduce((a, b) => a + b, 0) /
+              scoreSamplesRef.current.length
+          )
+        : evaluation.formScore;
+
+    const topIssues = Object.entries(issueCountsRef.current)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([msg]) => msg);
+
+    const durationSeconds = sessionStartRef.current
+      ? Math.max(1, Math.round((Date.now() - sessionStartRef.current) / 1000))
+      : 10;
+
+    saveWorkoutSession({
+      id: `${exercise.id}-${Date.now()}`,
+      exerciseId: exercise.id,
+      exerciseName: exercise.name,
+      muscleGroupId: exercise.muscleGroupId,
+      mode,
+      timestamp: new Date().toISOString(),
+      reps: evaluation.repCount,
+      holdSeconds: evaluation.holdSeconds,
+      avgFormScore: avgScore,
+      durationSeconds,
+      topIssues,
+    });
+    setSavedNotice(true);
+  };
+
+  const scoreColor =
+    evaluation.formScore >= 85
+      ? 'text-emerald-400'
+      : evaluation.formScore >= 65
+        ? 'text-amber-400'
+        : 'text-rose-400';
+
+  return (
+    <div className="space-y-5">
+      {/* Mode switcher & quick controls */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-3">
+        <div className="flex items-center gap-1.5 rounded-xl bg-slate-950 p-1">
+          <button
+            type="button"
+            onClick={() => {
+              stopStream();
+              setMode('camera');
+            }}
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+              mode === 'camera'
+                ? 'bg-emerald-500 text-slate-950'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Camera className="h-4 w-4" />
+            Live Camera
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              stopStream();
+              setMode('video');
+            }}
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+              mode === 'video'
+                ? 'bg-emerald-500 text-slate-950'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Upload className="h-4 w-4" />
+            Upload Video
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {mode === 'camera' && (
+            <button
+              type="button"
+              onClick={() =>
+                setFacingMode((f) => (f === 'user' ? 'environment' : 'user'))
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+            >
+              <FlipHorizontal className="h-3.5 w-3.5" />
+              {facingMode === 'user' ? 'Kamera Depan' : 'Kamera Belakang'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowGhost((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+              showGhost
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                : 'border-slate-700 bg-slate-800 text-slate-300'
+            }`}
+          >
+            <Eye className="h-3.5 w-3.5" />
+            Ghost Ideal
+          </button>
+          <button
+            type="button"
+            onClick={() => setAudioEnabled((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+              audioEnabled
+                ? 'border-sky-500/50 bg-sky-500/15 text-sky-300'
+                : 'border-slate-700 bg-slate-800 text-slate-400'
+            }`}
+          >
+            {audioEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+            Suara
+          </button>
+        </div>
+      </div>
+
+      {/* Main Grid: Video Canvas + Live HUD */}
+      <div className="grid gap-5 lg:grid-cols-12">
+        {/* Left: Video Viewport */}
+        <div className="lg:col-span-8 space-y-3">
+          <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-slate-800 bg-slate-950">
+            <video
+              ref={videoRef}
+              src={mode === 'video' ? videoUrl ?? undefined : undefined}
+              playsInline
+              muted
+              controls={mode === 'video' && Boolean(videoUrl)}
+              className={`h-full w-full object-contain ${
+                mode === 'camera' && facingMode === 'user' ? '-scale-x-100' : ''
+              }`}
+            />
+            <canvas
+              ref={overlayCanvasRef}
+              className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+            />
+
+            {/* Empty / Loading Overlay */}
+            {!isRunning && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/75 p-6 text-center backdrop-blur-xs">
+                {mode === 'camera' ? (
+                  <>
+                    <Camera className="h-10 w-10 text-emerald-400" />
+                    <p className="mt-3 text-sm font-semibold text-white">
+                      Siap Memantau {exercise.name}
+                    </p>
+                    <p className="mt-1 max-w-md text-xs text-slate-300">
+                      {exercise.cameraSetupTip}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={startCamera}
+                      className="mt-4 inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-emerald-400"
+                    >
+                      <Play className="h-4 w-4" />
+                      Aktifkan Kamera & Mulai
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <Upload className="h-10 w-10 text-emerald-400" />
+                    <p className="mt-3 text-sm font-semibold text-white">
+                      Upload Rekaman Latihan ({exercise.name})
+                    </p>
+                    <p className="mt-1 max-w-md text-xs text-slate-300">
+                      Pilih video MP4/WebM/MOV dari perangkat Anda untuk dianalisis oleh MediaPipe langsung di browser.
+                    </p>
+                    <div className="mt-4 flex flex-wrap justify-center gap-2">
+                      <label className="cursor-pointer inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-700">
+                        <Upload className="h-4 w-4 text-emerald-400" />
+                        Pilih File Video
+                        <input
+                          type="file"
+                          accept="video/*"
+                          onChange={handleVideoFileChange}
+                          className="hidden"
+                        />
+                      </label>
+                      {videoUrl && (
+                        <button
+                          type="button"
+                          onClick={startVideoAnalysis}
+                          className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                        >
+                          <Play className="h-4 w-4" />
+                          Analisis Video
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {modelStatus === 'loading' && (
+              <div className="absolute top-3 left-3 rounded-lg bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-amber-300 backdrop-blur">
+                Memuat model MediaPipe Pose Landmarker...
+              </div>
+            )}
+
+            {/* Live Rep & Score Pill Overlay */}
+            {isRunning && (
+              <div className="pointer-events-none absolute top-3 right-3 flex items-center gap-2">
+                <div className="rounded-xl border border-white/10 bg-slate-950/80 px-3 py-1.5 text-right backdrop-blur">
+                  <p className="text-[10px] uppercase tracking-wider text-slate-400">
+                    {exercise.isIsometric ? 'Hold (Detik)' : 'Repetisi'}
+                  </p>
+                  <p className="text-xl font-black text-white leading-none">
+                    {exercise.isIsometric
+                      ? `${evaluation.holdSeconds ?? 0}s`
+                      : evaluation.repCount}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-slate-950/80 px-3 py-1.5 text-right backdrop-blur">
+                  <p className="text-[10px] uppercase tracking-wider text-slate-400">Form Score</p>
+                  <p className={`text-xl font-black leading-none ${scoreColor}`}>
+                    {evaluation.formScore}
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {errorMsg && (
+            <div className="flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+              {errorMsg}
+            </div>
+          )}
+
+          {/* Session Action Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900/60 p-3">
+            <div className="flex items-center gap-2">
+              {isRunning ? (
+                <button
+                  type="button"
+                  onClick={stopStream}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500 px-4 py-2 text-xs font-bold text-white hover:bg-rose-400"
+                >
+                  <Square className="h-3.5 w-3.5" />
+                  Berhenti
+                </button>
+              ) : mode === 'camera' ? (
+                <button
+                  type="button"
+                  onClick={startCamera}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  Mulai Kamera
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!videoUrl}
+                  onClick={startVideoAnalysis}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  Putar & Analisis
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleResetSession}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {savedNotice && (
+                <span className="text-xs font-medium text-emerald-400">
+                  Tersimpan di Riwayat!
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={handleSaveSession}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
+              >
+                <Save className="h-3.5 w-3.5" />
+                Simpan Sesi
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Real-time Biomechanics Panel & Mini Demo */}
+        <div className="lg:col-span-4 space-y-4">
+          {/* Live Feedback Card */}
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-white">Evaluasi Form Real-Time</h3>
+              <span className="rounded-md bg-slate-800 px-2 py-0.5 text-[11px] font-medium uppercase text-slate-300">
+                Fase: {evaluation.phase}
+              </span>
+            </div>
+
+            {/* Live Angles */}
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              {Object.entries(evaluation.angles).length > 0 ? (
+                Object.entries(evaluation.angles).map(([label, deg]) => (
+                  <div
+                    key={label}
+                    className="rounded-xl border border-slate-800 bg-slate-950/70 p-2.5"
+                  >
+                    <p className="text-[11px] text-slate-400">{label}</p>
+                    <p className="mt-0.5 font-mono text-lg font-bold text-white">{deg}°</p>
+                  </div>
+                ))
+              ) : (
+                <div className="col-span-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs text-slate-400">
+                  Sudut sendi akan muncul otomatis saat pose terdeteksi.
+                </div>
+              )}
+            </div>
+
+            {/* Feedback List */}
+            <div className="mt-4 space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Koreksi & Status
+              </p>
+              {evaluation.issues.length === 0 ? (
+                <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                  Form bagus! Pertahankan tempo dan kontrol napas.
+                </div>
+              ) : (
+                evaluation.issues.map((issue) => (
+                  <div
+                    key={issue.id}
+                    className={`flex items-start gap-2 rounded-xl border p-3 text-xs ${
+                      issue.severity === 'error'
+                        ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                        : 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                    }`}
+                  >
+                    <AlertTriangle
+                      className={`mt-0.5 h-4 w-4 shrink-0 ${
+                        issue.severity === 'error' ? 'text-rose-400' : 'text-amber-400'
+                      }`}
+                    />
+                    <span>{issue.message}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          {/* Mini Procedural Reference Player */}
+          <div>
+            <button
+              type="button"
+              onClick={() => setShowMiniDemo((v) => !v)}
+              className="mb-2 text-xs font-medium text-slate-400 hover:text-emerald-400"
+            >
+              {showMiniDemo ? 'Sembunyikan' : 'Tampilkan'} Mini Animasi Referensi
+            </button>
+            {showMiniDemo && <ProceduralDemoPlayer exercise={exercise} compact />}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

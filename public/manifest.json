@@ -1,0 +1,16 @@
+{
+  "name": "GymVision — AI Gym Form Monitor",
+  "short_name": "GymVision",
+  "description": "Aplikasi monitoring form latihan gym real-time & upload video dengan edukasi otot dan animasi prosedural.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090d16",
+  "theme_color": "#10b981",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
