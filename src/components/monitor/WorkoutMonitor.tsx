@@ -6,9 +6,13 @@ import {
   Camera,
   CheckCircle2,
   Eye,
+  Maximize2,
+  Minimize2,
+  Monitor,
   Play,
   RotateCcw,
   Save,
+  Smartphone,
   Square,
   SwitchCamera,
   Upload,
@@ -37,9 +41,11 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
   const muscle = MUSCLE_GROUP_MAP[exercise.muscleGroupId];
 
   const [mode, setMode] = useState<'camera' | 'video'>('camera');
+  const [orientationMode, setOrientationMode] = useState<'portrait' | 'landscape'>('portrait');
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [isMirrored, setIsMirrored] = useState(true);
   const [isSwitchingCamera, setIsSwitchingCamera] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
   const [modelStatus, setModelStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -106,6 +112,20 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
   useEffect(() => {
     audioCoachRef.current.setEnabled(audioEnabled);
   }, [audioEnabled]);
+
+  useEffect(() => {
+    if (!isExpanded) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsExpanded(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isExpanded]);
 
   const stopStream = useCallback(() => {
     if (rafRef.current) {
@@ -297,6 +317,33 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
     [drawSkeleton]
   );
 
+  const getVideoConstraintsForOrientation = (
+    orientation: 'portrait' | 'landscape'
+  ): MediaTrackConstraints =>
+    orientation === 'portrait'
+      ? {
+          aspectRatio: { ideal: 9 / 16 },
+          width: { ideal: 720 },
+          height: { ideal: 1280 },
+        }
+      : {
+          aspectRatio: { ideal: 16 / 9 },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        };
+
+  const handleOrientationChange = async (nextOrientation: 'portrait' | 'landscape') => {
+    setOrientationMode(nextOrientation);
+    if (mode !== 'camera' || !isRunning || !streamRef.current) return;
+    const track = streamRef.current.getVideoTracks()[0];
+    if (!track || typeof track.applyConstraints !== 'function') return;
+    try {
+      await track.applyConstraints(getVideoConstraintsForOrientation(nextOrientation));
+    } catch {
+      // Some browsers/devices ignore dynamic aspectRatio constraint updates; CSS frame still adapts
+    }
+  };
+
   const openCameraStream = async (
     targetFacing: 'user' | 'environment',
     excludeDeviceId?: string,
@@ -325,13 +372,14 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
       return fallback;
     };
 
+    const videoConstraintsBase = getVideoConstraintsForOrientation(orientationMode);
+
     // 1. Try exact facingMode first so mobile/Capacitor devices switch physical lenses
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
+          ...videoConstraintsBase,
           facingMode: { exact: targetFacing },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
         },
         audio: false,
       });
@@ -361,9 +409,8 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
       if (alternateCamera) {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
+            ...videoConstraintsBase,
             deviceId: { exact: alternateCamera.deviceId },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
           },
           audio: false,
         });
@@ -381,9 +428,8 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
     // 3. Initial startup fallback for single-camera devices (e.g. laptops)
     const stream = await navigator.mediaDevices.getUserMedia({
       video: {
+        ...videoConstraintsBase,
         facingMode: { ideal: targetFacing },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
       },
       audio: false,
     });
@@ -631,6 +677,33 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 p-0.5">
+            <button
+              type="button"
+              onClick={() => handleOrientationChange('portrait')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                orientationMode === 'portrait'
+                  ? 'bg-emerald-500 text-slate-950 font-semibold'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Smartphone className="h-3.5 w-3.5" />
+              Portrait
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOrientationChange('landscape')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                orientationMode === 'landscape'
+                  ? 'bg-emerald-500 text-slate-950 font-semibold'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Monitor className="h-3.5 w-3.5" />
+              Landscape
+            </button>
+          </div>
+
           {mode === 'camera' && (
             <button
               type="button"
@@ -677,20 +750,34 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
       <div className="grid gap-5 lg:grid-cols-12">
         {/* Left: Video Viewport */}
         <div className="lg:col-span-8 space-y-3">
-          <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-slate-800 bg-slate-950">
+          <div
+            className={
+              isExpanded
+                ? 'fixed inset-0 z-50 h-dvh w-screen overflow-hidden bg-black'
+                : orientationMode === 'portrait'
+                  ? 'relative mx-auto aspect-[9/16] max-h-[78dvh] w-full max-w-[460px] overflow-hidden rounded-2xl border border-slate-800 bg-slate-950'
+                  : 'relative aspect-video w-full overflow-hidden rounded-2xl border border-slate-800 bg-slate-950'
+            }
+          >
             <video
               ref={videoRef}
               src={mode === 'video' ? videoUrl ?? undefined : undefined}
               playsInline
               muted
               controls={mode === 'video' && Boolean(videoUrl)}
-              className={`h-full w-full object-contain ${
-                mode === 'camera' && isMirrored ? '-scale-x-100' : ''
-              }`}
+              className={`h-full w-full ${
+                mode === 'camera' && orientationMode === 'portrait'
+                  ? 'object-cover'
+                  : 'object-contain'
+              } ${mode === 'camera' && isMirrored ? '-scale-x-100' : ''}`}
             />
             <canvas
               ref={overlayCanvasRef}
-              className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+              className={`pointer-events-none absolute inset-0 h-full w-full ${
+                mode === 'camera' && orientationMode === 'portrait'
+                  ? 'object-cover'
+                  : 'object-contain'
+              }`}
             />
 
             {/* Empty / Loading Overlay */}
@@ -761,6 +848,29 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
               </div>
             )}
 
+            {/* Live Expand / Fullscreen Toggle */}
+            {isRunning && (
+              <div className="absolute top-3 left-3 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsExpanded((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/80 px-2.5 py-1.5 text-xs font-semibold text-white backdrop-blur hover:bg-slate-900"
+                >
+                  {isExpanded ? (
+                    <>
+                      <Minimize2 className="h-3.5 w-3.5" />
+                      Kecilkan
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="h-3.5 w-3.5" />
+                      Layar Penuh
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+
             {/* Live Rep & Score Pill Overlay */}
             {isRunning && (
               <div className="pointer-events-none absolute top-3 right-3 flex items-center gap-2">
@@ -793,9 +903,41 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
               </div>
             )}
 
+            {/* Fullscreen Quick Controls */}
+            {isRunning && isExpanded && (
+              <div className="absolute bottom-4 right-4 z-10 flex items-center gap-2">
+                {mode === 'camera' && (
+                  <button
+                    type="button"
+                    disabled={isSwitchingCamera}
+                    onClick={handleToggleCamera}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/85 px-3 py-2 text-xs font-semibold text-white backdrop-blur hover:bg-slate-900 disabled:opacity-50"
+                  >
+                    <SwitchCamera className="h-4 w-4" />
+                    {facingMode === 'user' ? 'Depan' : 'Belakang'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsExpanded(false);
+                    stopStream();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500 px-3.5 py-2 text-xs font-bold text-white hover:bg-rose-400"
+                >
+                  <Square className="h-3.5 w-3.5" />
+                  Berhenti
+                </button>
+              </div>
+            )}
+
             {/* Rejected Rep Banner */}
             {isRunning && rejectedNotice && (
-              <div className="pointer-events-none absolute bottom-3 left-3 right-3 flex items-center gap-2 rounded-xl border border-rose-500/50 bg-rose-950/90 px-3.5 py-2 text-xs font-medium text-rose-100 backdrop-blur">
+              <div
+                className={`pointer-events-none absolute left-3 right-3 flex items-center gap-2 rounded-xl border border-rose-500/50 bg-rose-950/90 px-3.5 py-2 text-xs font-medium text-rose-100 backdrop-blur ${
+                  isExpanded ? 'bottom-16' : 'bottom-3'
+                }`}
+              >
                 <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
                 <span>
                   <strong>Repetisi tidak dihitung:</strong> {rejectedNotice}

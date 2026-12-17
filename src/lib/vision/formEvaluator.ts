@@ -7,6 +7,7 @@ import {
 } from '@/types/pose';
 import {
   calculateAngle,
+  calculateAngle3D,
   calculateVerticalAngle,
   distance2D,
   pickDominantSide,
@@ -347,23 +348,118 @@ export class FormEvaluator {
           distance2D(lm[L.LEFT_SHOULDER], lm[L.RIGHT_SHOULDER])
         );
         const normalizedOpen = (wristDist / shoulderWidth) * 60;
-        const avgElbow = (leftElbowAngle + rightElbowAngle) / 2;
+        // Use 3D angle (x, y, z) to prevent front-camera 2D foreshortening when hands come forward
+        const leftElbow3D = calculateAngle3D(
+          lm[L.LEFT_SHOULDER],
+          lm[L.LEFT_ELBOW],
+          lm[L.LEFT_WRIST]
+        );
+        const rightElbow3D = calculateAngle3D(
+          lm[L.RIGHT_SHOULDER],
+          lm[L.RIGHT_ELBOW],
+          lm[L.RIGHT_WRIST]
+        );
+        const avgElbow = (leftElbow3D + rightElbow3D) / 2;
+
+        const avgShoulderY = (lm[L.LEFT_SHOULDER].y + lm[L.RIGHT_SHOULDER].y) / 2;
+        const avgShoulderX = (lm[L.LEFT_SHOULDER].x + lm[L.RIGHT_SHOULDER].x) / 2;
+        const avgShoulderZ =
+          ((lm[L.LEFT_SHOULDER].z ?? 0) + (lm[L.RIGHT_SHOULDER].z ?? 0)) / 2;
+        const avgWristY = (lm[L.LEFT_WRIST].y + lm[L.RIGHT_WRIST].y) / 2;
+        const midWristX = (lm[L.LEFT_WRIST].x + lm[L.RIGHT_WRIST].x) / 2;
+        const avgWristZ = ((lm[L.LEFT_WRIST].z ?? 0) + (lm[L.RIGHT_WRIST].z ?? 0)) / 2;
+
+        const avgHipY = (lm[L.LEFT_HIP].y + lm[L.RIGHT_HIP].y) / 2;
+        const hasVisibleHips =
+          (lm[L.LEFT_HIP]?.visibility ?? 1) >= MIN_LANDMARK_VISIBILITY ||
+          (lm[L.RIGHT_HIP]?.visibility ?? 1) >= MIN_LANDMARK_VISIBILITY;
+        const torsoScale =
+          hasVisibleHips && avgHipY > avgShoulderY + 0.05
+            ? Math.max(shoulderWidth, avgHipY - avgShoulderY)
+            : shoulderWidth * 1.45;
 
         angles = {
           'Siku Rata-rata': Math.round(avgElbow),
           'Bukaan Lengan': Math.round(normalizedOpen),
         };
 
-        if (avgElbow < 130) {
+        // Ensure hands stay at chest height (neither dropped near hips nor raised above head)
+        if (avgWristY > avgShoulderY + torsoScale * 0.62) {
+          penalize(
+            {
+              id: 'fly-hands-too-low',
+              jointIndices: [L.LEFT_WRIST, L.RIGHT_WRIST],
+              severity: 'error',
+              message: 'Posisi tangan terlalu rendah! Angkat kedua tangan sejajar dada.',
+              cue: 'Angkat tangan sejajar dada',
+            },
+            30
+          );
+        } else if (avgWristY < avgShoulderY - torsoScale * 0.28) {
+          penalize(
+            {
+              id: 'fly-hands-too-high',
+              jointIndices: [L.LEFT_WRIST, L.RIGHT_WRIST],
+              severity: 'error',
+              message: 'Posisi tangan terlalu tinggi di atas bahu. Arahkan gerakan tepat di depan dada.',
+              cue: 'Turunkan tangan sejajar dada',
+            },
+            28
+          );
+        }
+
+        // Ensure hands meet centered in front of the chest (not shifted to one side or behind torso)
+        const horizontalOffset = Math.abs(midWristX - avgShoulderX) / shoulderWidth;
+        if (horizontalOffset > 0.55) {
+          penalize(
+            {
+              id: 'fly-off-center',
+              jointIndices: [L.LEFT_WRIST, L.RIGHT_WRIST],
+              severity: 'error',
+              message: 'Kedua tangan tidak sejajar di tengah depan dada.',
+              cue: 'Pertemukan tangan di tengah dada',
+            },
+            26
+          );
+        }
+
+        if (normalizedOpen < 85 && avgWristZ > avgShoulderZ + 0.02) {
+          penalize(
+            {
+              id: 'fly-hands-not-forward',
+              jointIndices: [L.LEFT_WRIST, L.RIGHT_WRIST],
+              severity: 'error',
+              message: 'Pertemukan kedua tangan di depan dada, bukan di belakang garis bahu.',
+              cue: 'Pertemukan tangan di depan dada',
+            },
+            30
+          );
+        }
+
+        // Evaluate elbow bend primarily when arms are open/mid-arc where depth noise is minimal;
+        // when hands meet close in front of the chest, only flag severe elbow collapse (< 90°).
+        const isArmsOpen = normalizedOpen >= 85;
+        if ((isArmsOpen && avgElbow < 120) || (!isArmsOpen && avgElbow < 90)) {
           penalize(
             {
               id: 'fly-elbow-bend',
               jointIndices: [L.LEFT_ELBOW, L.RIGHT_ELBOW],
               severity: 'error',
-              message: 'Siku terlalu menekuk — gerakan berubah seperti press. Jaga siku ~150°–165°.',
+              message: 'Siku terlalu menekuk — gerakan berubah seperti press. Jaga siku ~145°–165°.',
               cue: 'Jangan terlalu menekuk siku',
             },
             28
+          );
+        } else if (isArmsOpen && avgElbow < 132) {
+          penalize(
+            {
+              id: 'fly-elbow-bend-warn',
+              jointIndices: [L.LEFT_ELBOW, L.RIGHT_ELBOW],
+              severity: 'warning',
+              message: 'Siku agak menekuk, jaga bukaan lengan tetap lebar (~145°–165°).',
+              cue: 'Buka sedikit sudut siku',
+            },
+            12
           );
         }
 
@@ -397,7 +493,7 @@ export class FormEvaluator {
           {
             direction: 'down-then-up',
             startThreshold: 130,
-            peakThreshold: 55,
+            peakThreshold: 38,
             resetThreshold: 140,
           },
           getFormContext()

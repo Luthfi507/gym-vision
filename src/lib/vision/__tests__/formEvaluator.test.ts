@@ -7,13 +7,18 @@ function blankPose(visibility = 1): Landmark[] {
 }
 
 function makePose(
-  overrides: Partial<Record<number, [number, number]>>,
+  overrides: Partial<Record<number, [number, number] | [number, number, number]>>,
   visibility = 1
 ): Landmark[] {
   const pose = blankPose(visibility);
   for (const [k, coords] of Object.entries(overrides)) {
     if (coords) {
-      pose[Number(k)] = { x: coords[0], y: coords[1], z: 0, visibility };
+      pose[Number(k)] = {
+        x: coords[0],
+        y: coords[1],
+        z: coords[2] ?? 0,
+        visibility,
+      };
     }
   }
   return pose;
@@ -220,6 +225,68 @@ describe('FormEvaluator', () => {
     const t3 = evaluator.evaluate(standing, 1400);
     expect(t3.isHoldingGoodForm).toBe(false);
     expect(t3.holdSeconds).toBe(t2.holdSeconds);
+  });
+
+  it('counts good Chest Fly despite front-camera 2D foreshortening and rejects bent-elbow press', () => {
+    const evaluator = new FormEvaluator('chest-fly', 1.0);
+
+    // Arms open wide (~160 deg elbow)
+    const armsOpen = makePose({
+      [L.LEFT_SHOULDER]: [0.4, 0.35, 0],
+      [L.RIGHT_SHOULDER]: [0.6, 0.35, 0],
+      [L.LEFT_ELBOW]: [0.24, 0.37, 0],
+      [L.RIGHT_ELBOW]: [0.76, 0.37, 0],
+      [L.LEFT_WRIST]: [0.1, 0.36, -0.05],
+      [L.RIGHT_WRIST]: [0.9, 0.36, -0.05],
+    });
+    // Hands brought together in front of chest (moving forward along -z)
+    const armsClosed = makePose({
+      [L.LEFT_SHOULDER]: [0.4, 0.35, 0],
+      [L.RIGHT_SHOULDER]: [0.6, 0.35, 0],
+      [L.LEFT_ELBOW]: [0.38, 0.37, -0.18],
+      [L.RIGHT_ELBOW]: [0.62, 0.37, -0.18],
+      [L.LEFT_WRIST]: [0.47, 0.36, -0.34],
+      [L.RIGHT_WRIST]: [0.53, 0.36, -0.34],
+    });
+
+    evaluator.evaluate(armsOpen);
+    const closedRes = evaluator.evaluate(armsClosed);
+    expect(closedRes.issues.some((i) => i.id === 'fly-elbow-bend')).toBe(false);
+    const doneRes = evaluator.evaluate(armsOpen);
+    expect(doneRes.repCount).toBe(1);
+
+    // Turning fly into a press: elbows sharply bent (< 120 deg) during mid-arc (normalizedOpen ~108)
+    const bentOpen = makePose({
+      [L.LEFT_SHOULDER]: [0.4, 0.35, 0],
+      [L.RIGHT_SHOULDER]: [0.6, 0.35, 0],
+      [L.LEFT_ELBOW]: [0.24, 0.42, 0],
+      [L.RIGHT_ELBOW]: [0.76, 0.42, 0],
+      [L.LEFT_WRIST]: [0.32, 0.25, 0],
+      [L.RIGHT_WRIST]: [0.68, 0.25, 0],
+    });
+    const badRes = evaluator.evaluate(bentOpen);
+    expect(badRes.issues.some((i) => i.id === 'fly-elbow-bend')).toBe(true);
+    evaluator.evaluate(armsClosed);
+    const afterBad = evaluator.evaluate(armsOpen);
+    expect(afterBad.repCount).toBe(1);
+    expect(afterBad.repRejectedThisFrame).toBe(true);
+
+    // Hands dropped too low (near waist/hips, not in front of chest) must be rejected
+    const handsLowClosed = makePose({
+      [L.LEFT_SHOULDER]: [0.4, 0.35, 0],
+      [L.RIGHT_SHOULDER]: [0.6, 0.35, 0],
+      [L.LEFT_HIP]: [0.42, 0.65, 0],
+      [L.RIGHT_HIP]: [0.58, 0.65, 0],
+      [L.LEFT_ELBOW]: [0.35, 0.5, -0.05],
+      [L.RIGHT_ELBOW]: [0.65, 0.5, -0.05],
+      [L.LEFT_WRIST]: [0.47, 0.63, -0.1],
+      [L.RIGHT_WRIST]: [0.53, 0.63, -0.1],
+    });
+    const lowRes = evaluator.evaluate(handsLowClosed);
+    expect(lowRes.issues.some((i) => i.id === 'fly-hands-too-low')).toBe(true);
+    const afterLow = evaluator.evaluate(armsOpen);
+    expect(afterLow.repCount).toBe(1);
+    expect(afterLow.repRejectedThisFrame).toBe(true);
   });
 
   it('does not count reps when required landmarks have low visibility', () => {

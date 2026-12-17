@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   calculateAngle,
+  calculateAngle3D,
   calculateVerticalAngle,
   PoseSmoother,
 } from '@/lib/vision/geometry';
 import { Landmark } from '@/types/pose';
 
-const pt = (x: number, y: number): Landmark => ({ x, y, z: 0, visibility: 1 });
+const pt = (x: number, y: number, z = 0): Landmark => ({ x, y, z, visibility: 1 });
 
 describe('geometry utilities', () => {
   it('calculates exact right, straight, and acute angles', () => {
@@ -22,6 +23,15 @@ describe('geometry utilities', () => {
     expect(calculateVerticalAngle(pt(0.5, 0.5), pt(0.2, 0.5))).toBeCloseTo(90, 2);
     // 45 deg lean forward
     expect(calculateVerticalAngle(pt(0.5, 0.8), pt(0.2, 0.5))).toBeCloseTo(45, 2);
+  });
+
+  it('calculates 3D angles accurately even under 2D foreshortening', () => {
+    // Arm pointing straight forward toward camera (-z): in 2D it looks folded (~0 deg),
+    // but in 3D it is straight (~180 deg).
+    const shoulder = pt(0.4, 0.3, 0);
+    const elbow = pt(0.42, 0.3, -0.2);
+    const wrist = pt(0.44, 0.3, -0.4);
+    expect(calculateAngle3D(shoulder, elbow, wrist)).toBeCloseTo(180, 1);
   });
 
   it('smooths jitter via EMA in PoseSmoother', () => {

@@ -20,6 +20,28 @@ export function calculateAngle(a: Landmark, b: Landmark, c: Landmark): number {
 }
 
 /**
+ * Calculates the interior angle (in degrees, 0..180) at vertex `b`
+ * formed by segments BA and BC in 3D coordinates (x, y, z) to avoid
+ * 2D foreshortening artifacts when limbs move toward/away from the camera.
+ */
+export function calculateAngle3D(a: Landmark, b: Landmark, c: Landmark): number {
+  const bax = a.x - b.x;
+  const bay = a.y - b.y;
+  const baz = (a.z ?? 0) - (b.z ?? 0);
+  const bcx = c.x - b.x;
+  const bcy = c.y - b.y;
+  const bcz = (c.z ?? 0) - (b.z ?? 0);
+
+  const magBA = Math.hypot(bax, bay, baz);
+  const magBC = Math.hypot(bcx, bcy, bcz);
+  if (magBA < 1e-6 || magBC < 1e-6) return 0;
+
+  const dot = bax * bcx + bay * bcy + baz * bcz;
+  const cosAngle = Math.max(-1, Math.min(1, dot / (magBA * magBC)));
+  return (Math.acos(cosAngle) * 180) / Math.PI;
+}
+
+/**
  * Calculates the angle (0..180 deg) between segment (from -> to) and the vertical axis (pointing upward).
  * 0 deg = perfectly vertical upward, 90 deg = horizontal, 180 deg = vertical downward.
  */
