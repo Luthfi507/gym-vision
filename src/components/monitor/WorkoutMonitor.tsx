@@ -31,9 +31,40 @@ interface WorkoutMonitorProps {
   exercise: ExerciseDefinition;
 }
 
+const LANDSCAPE_DEFAULT_EXERCISES = new Set([
+  'push-up',
+  'dumbbell-bench-press',
+  'chest-fly',
+  'forearm-plank',
+  'lying-leg-raise',
+  'crunch',
+]);
+
+function getDefaultOrientation(exerciseId: string): 'portrait' | 'landscape' {
+  return LANDSCAPE_DEFAULT_EXERCISES.has(exerciseId) ? 'landscape' : 'portrait';
+}
+
+function getVideoConstraintsForOrientation(
+  orientation: 'portrait' | 'landscape'
+): MediaTrackConstraints {
+  return orientation === 'portrait'
+    ? {
+        aspectRatio: { ideal: 9 / 16 },
+        width: { ideal: 720 },
+        height: { ideal: 1280 },
+      }
+    : {
+        aspectRatio: { ideal: 16 / 9 },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+      };
+}
+
 export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
   const [mode, setMode] = useState<'camera' | 'video'>('camera');
-  const [orientationMode, setOrientationMode] = useState<'portrait' | 'landscape'>('portrait');
+  const [orientationMode, setOrientationMode] = useState<'portrait' | 'landscape'>(() =>
+    getDefaultOrientation(exercise.id)
+  );
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [isMirrored, setIsMirrored] = useState(true);
   const [isSwitchingCamera, setIsSwitchingCamera] = useState(false);
@@ -95,6 +126,19 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
   }, []);
 
   useEffect(() => {
+    const defaultOrientation = getDefaultOrientation(exercise.id);
+    setOrientationMode(defaultOrientation);
+    if (streamRef.current) {
+      const track = streamRef.current.getVideoTracks()[0];
+      if (track && typeof track.applyConstraints === 'function') {
+        track
+          .applyConstraints(getVideoConstraintsForOrientation(defaultOrientation))
+          .catch(() => {
+            // Ignore if browser/device ignores dynamic aspectRatio constraints
+          });
+      }
+    }
+
     evaluatorRef.current = new FormEvaluator(exercise.id);
     scoreSamplesRef.current = [];
     issueCountsRef.current = {};
@@ -315,21 +359,6 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
     },
     []
   );
-
-  const getVideoConstraintsForOrientation = (
-    orientation: 'portrait' | 'landscape'
-  ): MediaTrackConstraints =>
-    orientation === 'portrait'
-      ? {
-          aspectRatio: { ideal: 9 / 16 },
-          width: { ideal: 720 },
-          height: { ideal: 1280 },
-        }
-      : {
-          aspectRatio: { ideal: 16 / 9 },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        };
 
   const handleOrientationChange = async (nextOrientation: 'portrait' | 'landscape') => {
     setOrientationMode(nextOrientation);
