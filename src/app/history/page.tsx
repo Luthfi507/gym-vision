@@ -116,6 +116,25 @@ export default function HistoryPage() {
                   >
                     {s.exerciseName}
                   </Link>
+                  {s.targetSets !== undefined && s.targetGoalType && s.targetGoalValue !== undefined && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span className="rounded-md border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-slate-200">
+                        Target: {s.completedSets ?? 1}/{s.targetSets} Sesi •{' '}
+                        {s.targetGoalType === 'reps'
+                          ? `${s.targetGoalValue} Reps`
+                          : `${s.targetGoalValue} Detik`}
+                      </span>
+                      <span
+                        className={`rounded-md px-2 py-0.5 font-semibold ${
+                          s.goalAchieved
+                            ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                            : 'bg-slate-800 text-slate-400 border border-slate-700'
+                        }`}
+                      >
+                        {s.goalAchieved ? 'Target Tercapai' : 'Belum Tercapai'}
+                      </span>
+                    </div>
+                  )}
                   {s.topIssues.length > 0 && (
                     <div className="mt-2 space-y-1">
                       <p className="text-[11px] font-semibold text-amber-300">
@@ -132,11 +151,17 @@ export default function HistoryPage() {
 
                 <div className="flex items-center gap-4">
                   <div className="text-right">
+                    <p className="text-[10px] uppercase text-slate-400">Reps</p>
+                    <p className="text-lg font-black text-white">{s.reps}</p>
+                  </div>
+                  <div className="text-right">
                     <p className="text-[10px] uppercase text-slate-400">
-                      {s.holdSeconds !== undefined ? 'Hold' : 'Reps'}
+                      {s.holdSeconds !== undefined ? 'Hold / Waktu' : 'Waktu'}
                     </p>
-                    <p className="text-lg font-black text-white">
-                      {s.holdSeconds !== undefined ? `${s.holdSeconds}s` : s.reps}
+                    <p className="text-lg font-black text-sky-300">
+                      {s.holdSeconds !== undefined
+                        ? `${s.holdSeconds}s / ${s.durationSeconds}s`
+                        : `${s.durationSeconds}s`}
                     </p>
                   </div>
                   <div className="text-right">

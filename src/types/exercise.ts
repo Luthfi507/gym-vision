@@ -92,6 +92,8 @@ export interface ExerciseDefinition {
   proceduralAnimation: ProceduralAnimationSpec;
 }
 
+export type TargetGoalType = 'reps' | 'time';
+
 export interface WorkoutSessionRecord {
   id: string;
   exerciseId: string;
@@ -104,4 +106,9 @@ export interface WorkoutSessionRecord {
   avgFormScore: number;
   durationSeconds: number;
   topIssues: string[];
+  targetSets?: number;
+  completedSets?: number;
+  targetGoalType?: TargetGoalType;
+  targetGoalValue?: number;
+  goalAchieved?: boolean;
 }
