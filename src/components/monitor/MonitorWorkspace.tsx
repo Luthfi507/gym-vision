@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ArrowLeft, BookOpen } from 'lucide-react';
 import { EXERCISES, EXERCISE_MAP } from '@/data/exercises';
 import { MUSCLE_GROUP_MAP } from '@/data/muscles';
+import { setLastMonitorExerciseId } from '@/lib/storage/sessionStore';
 import { WorkoutMonitor } from '@/components/monitor/WorkoutMonitor';
 
 const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH ?? '';
@@ -22,6 +23,20 @@ export function MonitorWorkspace({ initialExerciseId }: MonitorWorkspaceProps) {
   const muscle = MUSCLE_GROUP_MAP[exercise.muscleGroupId];
 
   useEffect(() => {
+    setSelectedId(initialExerciseId);
+  }, [initialExerciseId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const match = window.location.pathname.match(/\/monitor\/([^/]+)\/?$/);
+    const urlId = match?.[1];
+    if (urlId && EXERCISE_MAP[urlId] && urlId !== initialExerciseId) {
+      setSelectedId(urlId);
+    }
+  }, [initialExerciseId]);
+
+  useEffect(() => {
+    setLastMonitorExerciseId(exercise.id);
     const activeBtn = activeButtonRef.current;
     if (activeBtn) {
       activeBtn.scrollIntoView({
@@ -31,7 +46,7 @@ export function MonitorWorkspace({ initialExerciseId }: MonitorWorkspaceProps) {
       });
     }
     hasMountedRef.current = true;
-  }, [selectedId]);
+  }, [exercise.id]);
 
   const handleSelectExercise = (nextId: string) => {
     if (nextId === selectedId) return;

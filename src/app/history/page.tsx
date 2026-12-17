@@ -5,13 +5,19 @@ import Link from 'next/link';
 import { Activity, Calendar, Trash2 } from 'lucide-react';
 import { WorkoutSessionRecord } from '@/types/exercise';
 import { MUSCLE_GROUP_MAP } from '@/data/muscles';
-import { clearWorkoutSessions, loadWorkoutSessions } from '@/lib/storage/sessionStore';
+import {
+  clearWorkoutSessions,
+  getLastMonitorExerciseId,
+  loadWorkoutSessions,
+} from '@/lib/storage/sessionStore';
 
 export default function HistoryPage() {
   const [sessions, setSessions] = useState<WorkoutSessionRecord[]>([]);
+  const [lastExerciseId, setLastExerciseId] = useState<string>('squat');
 
   useEffect(() => {
     setSessions(loadWorkoutSessions());
+    setLastExerciseId(getLastMonitorExerciseId('squat'));
   }, []);
 
   const handleClear = () => {
@@ -73,7 +79,7 @@ export default function HistoryPage() {
             Mulai latihan menggunakan Live Camera atau Upload Video lalu klik &ldquo;Simpan Sesi&rdquo; untuk melihat statistik perkembangan form Anda.
           </p>
           <Link
-            href="/monitor/squat"
+            href={`/monitor/${lastExerciseId}`}
             className="mt-4 rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-400"
           >
             Mulai Sesi Pertama

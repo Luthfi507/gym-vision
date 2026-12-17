@@ -1,19 +1,39 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Activity, Dumbbell, History, Home } from 'lucide-react';
-
-const NAV_ITEMS = [
-  { href: '/', label: 'Beranda', icon: Home },
-  { href: '/muscles/chest', label: 'Otot & Edukasi', icon: Dumbbell },
-  { href: '/monitor/squat', label: 'AI Monitor', icon: Activity },
-  { href: '/history', label: 'Riwayat', icon: History },
-];
+import {
+  getLastMonitorExerciseId,
+  LAST_EXERCISE_EVENT,
+} from '@/lib/storage/sessionStore';
 
 export function Navbar() {
   const pathname = usePathname();
+  const [lastExerciseId, setLastExerciseId] = useState<string>('squat');
+
+  useEffect(() => {
+    setLastExerciseId(getLastMonitorExerciseId('squat'));
+
+    const onExerciseChange = (e: Event) => {
+      const custom = e as CustomEvent<string>;
+      if (custom.detail) {
+        setLastExerciseId(custom.detail);
+      }
+    };
+    window.addEventListener(LAST_EXERCISE_EVENT, onExerciseChange);
+    return () => {
+      window.removeEventListener(LAST_EXERCISE_EVENT, onExerciseChange);
+    };
+  }, [pathname]);
+
+  const navItems = [
+    { href: '/', label: 'Beranda', icon: Home },
+    { href: '/muscles/chest', label: 'Otot & Edukasi', icon: Dumbbell },
+    { href: `/monitor/${lastExerciseId}`, label: 'AI Monitor', icon: Activity },
+    { href: '/history', label: 'Riwayat', icon: History },
+  ];
 
   return (
     <>
@@ -35,7 +55,7 @@ export function Navbar() {
           </Link>
 
           <nav className="hidden md:flex items-center gap-1">
-            {NAV_ITEMS.map((item) => {
+            {navItems.map((item) => {
               const Icon = item.icon;
               const isActive =
                 item.href === '/'
@@ -63,7 +83,7 @@ export function Navbar() {
       {/* Mobile Bottom Navigation */}
       <nav className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-800 bg-slate-950/95 px-2 py-2 backdrop-blur-md md:hidden">
         <div className="mx-auto grid max-w-md grid-cols-4 gap-1">
-          {NAV_ITEMS.map((item) => {
+          {navItems.map((item) => {
             const Icon = item.icon;
             const isActive =
               item.href === '/'

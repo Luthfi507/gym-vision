@@ -32,3 +32,27 @@ export function clearWorkoutSessions(): void {
     window.localStorage.removeItem(STORAGE_KEY);
   }
 }
+
+const LAST_EXERCISE_KEY = 'gymvision_last_monitor_exercise_v1';
+export const LAST_EXERCISE_EVENT = 'gymvision:last-exercise-change';
+
+export function getLastMonitorExerciseId(fallback = 'squat'): string {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    return window.localStorage.getItem(LAST_EXERCISE_KEY) || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function setLastMonitorExerciseId(exerciseId: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LAST_EXERCISE_KEY, exerciseId);
+    window.dispatchEvent(
+      new CustomEvent(LAST_EXERCISE_EVENT, { detail: exerciseId })
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
