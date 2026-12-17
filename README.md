@@ -97,6 +97,20 @@ npx cap open ios
 
 > **Note:** Add `NSCameraUsageDescription` in `ios/App/App/Info.plist` to enable camera access on iOS.
 
+## CI/CD (GitHub Actions & GitHub Pages)
+
+This repository includes two GitHub Actions workflows under `.github/workflows/`:
+
+- **CI (`.github/workflows/ci.yml`)**: Runs `npm run typecheck`, `npm run test`, and `npm run build` automatically on pull requests and non-`main` branches.
+- **Deploy Web (`.github/workflows/deploy-pages.yml`)**: Runs full verification, builds the static Next.js export with `NEXT_PUBLIC_BASE_PATH="/<repo-name>"` (so all routes and bundled MediaPipe assets resolve cleanly under GitHub Pages), adds `.nojekyll`, and deploys `./out` to **GitHub Pages** on every push to `main` (or manual trigger via *Actions → Deploy Web to GitHub Pages → Run workflow*).
+
+### One-Time GitHub Pages Setup
+
+1. Push this repository to GitHub (`main` branch).
+2. Open **Settings → Pages** in your GitHub repository.
+3. Under **Build and deployment → Source**, select **GitHub Actions**.
+4. Once the workflow completes, the live web app will be available at `https://<your-username>.github.io/gym-vision/`.
+
 ## Project Structure
 
 ```text

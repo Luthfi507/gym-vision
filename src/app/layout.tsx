@@ -2,11 +2,13 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { Navbar } from '@/components/layout/Navbar';
 
+const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? '';
+
 export const metadata: Metadata = {
   title: 'GymVision — AI Gym Form Monitoring & Muscle Education',
   description:
     'Aplikasi web & mobile untuk memantau form latihan gym dengan MediaPipe Vision, edukasi spesifik per otot, dan animasi prosedural 2D.',
-  manifest: '/manifest.json',
+  manifest: `${basePath}/manifest.json`,
 };
 
 export const viewport: Viewport = {
