@@ -117,9 +117,16 @@ export default function HistoryPage() {
                     {s.exerciseName}
                   </Link>
                   {s.topIssues.length > 0 && (
-                    <p className="mt-1 text-xs text-amber-300">
-                      Catatan utama: {s.topIssues[0]}
-                    </p>
+                    <div className="mt-2 space-y-1">
+                      <p className="text-[11px] font-semibold text-amber-300">
+                        Catatan kesalahan ({s.topIssues.length}):
+                      </p>
+                      <ul className="list-disc space-y-0.5 pl-4 text-xs text-amber-200/90">
+                        {s.topIssues.map((issueMsg, idx) => (
+                          <li key={idx}>{issueMsg}</li>
+                        ))}
+                      </ul>
+                    </div>
                   )}
                 </div>
 

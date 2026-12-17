@@ -305,10 +305,16 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
               setEvaluation(evalResult);
 
               if (landmarks.length > 0) {
-                scoreSamplesRef.current.push(evalResult.formScore);
-                for (const issue of evalResult.issues) {
-                  issueCountsRef.current[issue.message] =
-                    (issueCountsRef.current[issue.message] ?? 0) + 1;
+                const isPoseReady = !evalResult.issues.some(
+                  (i) => i.id === 'no-pose' || i.id === 'low-visibility'
+                );
+                if (isPoseReady) {
+                  scoreSamplesRef.current.push(evalResult.formScore);
+                  for (const issue of evalResult.issues) {
+                    if (issue.id === 'no-pose' || issue.id === 'low-visibility') continue;
+                    issueCountsRef.current[issue.message] =
+                      (issueCountsRef.current[issue.message] ?? 0) + 1;
+                  }
                 }
                 if (evalResult.repCompletedThisFrame) {
                   audioCoachRef.current.playRepChime();
@@ -637,7 +643,6 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
 
     const topIssues = Object.entries(issueCountsRef.current)
       .sort((a, b) => b[1] - a[1])
-      .slice(0, 3)
       .map(([msg]) => msg);
 
     const durationSeconds = sessionStartRef.current
