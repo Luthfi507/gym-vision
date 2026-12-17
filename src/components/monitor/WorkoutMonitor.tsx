@@ -18,7 +18,7 @@ import {
 import { ExerciseDefinition } from '@/types/exercise';
 import { FrameEvaluation, Landmark, POSE_CONNECTIONS } from '@/types/pose';
 import { MUSCLE_GROUP_MAP } from '@/data/muscles';
-import { getPoseLandmarker } from '@/lib/vision/poseLandmarker';
+import { getPoseLandmarker, preloadPoseLandmarker } from '@/lib/vision/poseLandmarker';
 import { FormEvaluator } from '@/lib/vision/formEvaluator';
 import { AudioCoach } from '@/lib/vision/audioFeedback';
 import { saveWorkoutSession } from '@/lib/storage/sessionStore';
@@ -64,6 +64,24 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
   const scoreSamplesRef = useRef<number[]>([]);
   const issueCountsRef = useRef<Record<string, number>>({});
   const lastVideoTimeRef = useRef<number>(-1);
+  const lastDetectTimestampRef = useRef<number>(0);
+
+  // Preload bundled local MediaPipe model as soon as the monitor mounts
+  useEffect(() => {
+    let active = true;
+    setModelStatus('loading');
+    preloadPoseLandmarker().then((lm) => {
+      if (!active) return;
+      if (lm) {
+        setModelStatus('ready');
+      } else {
+        setModelStatus('idle');
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     evaluatorRef.current = new FormEvaluator(exercise.id);
@@ -191,7 +209,11 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
 
             if (video.currentTime !== lastVideoTimeRef.current) {
               lastVideoTimeRef.current = video.currentTime;
-              const nowMs = performance.now();
+              const nowMs = Math.max(
+                performance.now(),
+                lastDetectTimestampRef.current + 1
+              );
+              lastDetectTimestampRef.current = nowMs;
               const result = landmarker.detectForVideo(video, nowMs);
               const landmarks = (result.landmarks?.[0] ?? []) as Landmark[];
               const evalResult = evaluatorRef.current.evaluate(landmarks, nowMs);
@@ -506,7 +528,12 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
 
             {modelStatus === 'loading' && (
               <div className="absolute top-3 left-3 rounded-lg bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-amber-300 backdrop-blur">
-                Memuat model MediaPipe Pose Landmarker...
+                Menyiapkan model lokal MediaPipe...
+              </div>
+            )}
+            {modelStatus === 'ready' && !isRunning && (
+              <div className="absolute top-3 left-3 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-3 py-1 text-[11px] font-medium text-emerald-300 backdrop-blur">
+                Model AI Lokal Siap (Offline)
               </div>
             )}
 

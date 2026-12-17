@@ -17,7 +17,7 @@
 
 - **Framework**: Next.js 15 (App Router, Static Export `output: 'export'`) + React 19 + TypeScript
 - **Styling**: Tailwind CSS v4 + Lucide Icons
-- **Vision**: `@mediapipe/tasks-vision` (Pose Landmarker)
+- **Vision**: `@mediapipe/tasks-vision` (Pose Landmarker, bundled locally under `public/mediapipe/` for instant offline loading without external CDN requests)
 - **Mobile Packaging**: Capacitor 7 (`@capacitor/core`, `@capacitor/camera`)
 - **Testing**: Vitest
 
