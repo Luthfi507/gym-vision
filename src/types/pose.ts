@@ -19,6 +19,7 @@ export interface FormIssue {
 
 export interface FrameEvaluation {
   repCount: number;
+  invalidRepCount?: number;
   phase: MovementPhase;
   formScore: number; // 0 - 100
   angles: Record<string, number>;
@@ -26,6 +27,8 @@ export interface FrameEvaluation {
   isHoldingGoodForm?: boolean;
   holdSeconds?: number;
   repCompletedThisFrame?: boolean;
+  repRejectedThisFrame?: boolean;
+  repRejectedReason?: string;
 }
 
 /**

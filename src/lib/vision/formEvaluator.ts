@@ -24,17 +24,36 @@ interface RepConfig {
   resetThreshold: number;
 }
 
+interface RepFormContext {
+  hasFormError: boolean;
+  formScore: number;
+  primaryErrorReason?: string;
+}
+
+interface RepUpdateResult {
+  completed: boolean;
+  rejected: boolean;
+  rejectedReason?: string;
+}
+
+const MIN_VALID_REP_SCORE = 75;
+const MIN_LANDMARK_VISIBILITY = 0.45;
+
 /**
  * Stateful biomechanical evaluator for a single workout monitoring session.
- * Handles smoothing, angle extraction, rep counting with hysteresis,
- * isometric hold timing, and exercise-specific form scoring.
+ * Handles smoothing, visibility validation, angle extraction, strict form-gated
+ * rep counting with hysteresis, isometric hold timing, and exercise-specific scoring.
  */
 export class FormEvaluator {
   private exerciseId: string;
   private smoother: PoseSmoother;
   private repCount = 0;
+  private invalidRepCount = 0;
   private phase: MovementPhase = 'idle';
   private reachedPeak = false;
+  private repHadError = false;
+  private repMinScore = 100;
+  private repErrorReason: string | null = null;
   private holdSeconds = 0;
   private lastTimestampMs: number | null = null;
 
@@ -46,16 +65,40 @@ export class FormEvaluator {
   reset(): void {
     this.smoother.reset();
     this.repCount = 0;
+    this.invalidRepCount = 0;
     this.phase = 'idle';
     this.reachedPeak = false;
+    this.repHadError = false;
+    this.repMinScore = 100;
+    this.repErrorReason = null;
     this.holdSeconds = 0;
     this.lastTimestampMs = null;
+  }
+
+  private resetCurrentRepTracking(): void {
+    this.phase = 'idle';
+    this.reachedPeak = false;
+    this.repHadError = false;
+    this.repMinScore = 100;
+    this.repErrorReason = null;
+  }
+
+  private hasRequiredVisibility(
+    lm: Landmark[],
+    indices: number[],
+    minVisibility = MIN_LANDMARK_VISIBILITY
+  ): boolean {
+    return indices.every((i) => {
+      const point = lm[i];
+      return Boolean(point) && (point.visibility ?? 1) >= minVisibility;
+    });
   }
 
   evaluate(rawLandmarks: Landmark[], timestampMs?: number): FrameEvaluation {
     if (!rawLandmarks || rawLandmarks.length < 29) {
       return {
         repCount: this.repCount,
+        invalidRepCount: this.invalidRepCount,
         phase: this.phase,
         formScore: 0,
         angles: {},
@@ -105,6 +148,26 @@ export class FormEvaluator {
             ankle: L.RIGHT_ANKLE,
           };
 
+    const requiredIndices = this.getRequiredLandmarks(idx);
+    if (!this.hasRequiredVisibility(lm, requiredIndices)) {
+      return {
+        repCount: this.repCount,
+        invalidRepCount: this.invalidRepCount,
+        phase: this.phase,
+        formScore: 0,
+        angles: {},
+        issues: [
+          {
+            id: 'low-visibility',
+            jointIndices: requiredIndices,
+            severity: 'warning',
+            message: 'Sendi utama belum terlihat jelas di kamera. Atur posisi agar seluruh tubuh terlihat.',
+            cue: 'Pastikan seluruh tubuh terlihat di kamera',
+          },
+        ],
+      };
+    }
+
     const elbowAngle = calculateAngle(lm[idx.shoulder], lm[idx.elbow], lm[idx.wrist]);
     const leftElbowAngle = calculateAngle(lm[L.LEFT_SHOULDER], lm[L.LEFT_ELBOW], lm[L.LEFT_WRIST]);
     const rightElbowAngle = calculateAngle(
@@ -130,12 +193,21 @@ export class FormEvaluator {
 
     const issues: FormIssue[] = [];
     let score = 100;
-    let repCompleted = false;
+    let repResult: RepUpdateResult = { completed: false, rejected: false };
     let angles: Record<string, number> = {};
 
     const penalize = (issue: FormIssue, deduction: number) => {
       issues.push(issue);
       score = Math.max(0, score - deduction);
+    };
+
+    const getFormContext = (): RepFormContext => {
+      const primaryError = issues.find((i) => i.severity === 'error');
+      return {
+        hasFormError: Boolean(primaryError),
+        formScore: score,
+        primaryErrorReason: primaryError?.message ?? issues[0]?.message,
+      };
     };
 
     switch (this.exerciseId) {
@@ -147,12 +219,19 @@ export class FormEvaluator {
           Siku: Math.round(elbowAngle),
           'Garis Tubuh': Math.round(bodyLineAngle),
         };
-        repCompleted = this.updateRepState(elbowAngle, {
-          direction: 'down-then-up',
-          startThreshold: 145,
-          peakThreshold: 95,
-          resetThreshold: 155,
-        });
+
+        if (torsoLean < 35) {
+          penalize(
+            {
+              id: 'pushup-posture',
+              jointIndices: [idx.shoulder, idx.hip],
+              severity: 'error',
+              message: 'Posisi tubuh harus horizontal (plank) untuk melakukan Push-Up.',
+              cue: 'Ambil posisi plank horizontal',
+            },
+            35
+          );
+        }
 
         if (bodyLineAngle < 158) {
           penalize(
@@ -190,6 +269,17 @@ export class FormEvaluator {
             10
           );
         }
+
+        repResult = this.updateRepState(
+          elbowAngle,
+          {
+            direction: 'down-then-up',
+            startThreshold: 145,
+            peakThreshold: 95,
+            resetThreshold: 155,
+          },
+          getFormContext()
+        );
         break;
       }
 
@@ -198,26 +288,55 @@ export class FormEvaluator {
           Siku: Math.round(elbowAngle),
           Bahu: Math.round(shoulderAngle),
         };
-        repCompleted = this.updateRepState(elbowAngle, {
-          direction: 'down-then-up',
-          startThreshold: 145,
-          peakThreshold: 95,
-          resetThreshold: 155,
-        });
+
+        if (torsoLean < 35) {
+          penalize(
+            {
+              id: 'bench-posture',
+              jointIndices: [idx.shoulder, idx.hip],
+              severity: 'error',
+              message: 'Posisi punggung harus berbaring di bench (horizontal/incline).',
+              cue: 'Berbaring stabil di atas bench',
+            },
+            30
+          );
+        }
 
         const wristElbowOffset = Math.abs(lm[idx.wrist].x - lm[idx.elbow].x);
-        if (wristElbowOffset > 0.12) {
+        if (wristElbowOffset > 0.16) {
           penalize(
             {
               id: 'bench-wrist-stack',
               jointIndices: [idx.elbow, idx.wrist],
+              severity: 'error',
+              message: 'Pergelangan tangan terlalu miring dari siku. Jaga sejajar vertikal di atas siku.',
+              cue: 'Luruskan pergelangan tepat di atas siku',
+            },
+            26
+          );
+        } else if (wristElbowOffset > 0.11) {
+          penalize(
+            {
+              id: 'bench-wrist-warn',
+              jointIndices: [idx.elbow, idx.wrist],
               severity: 'warning',
               message: 'Jaga pergelangan tangan tetap sejajar vertikal tepat di atas siku.',
-              cue: 'Luruskan pergelangan di atas siku',
+              cue: 'Sejajarkan pergelangan di atas siku',
             },
-            18
+            14
           );
         }
+
+        repResult = this.updateRepState(
+          elbowAngle,
+          {
+            direction: 'down-then-up',
+            startThreshold: 145,
+            peakThreshold: 95,
+            resetThreshold: 155,
+          },
+          getFormContext()
+        );
         break;
       }
 
@@ -227,20 +346,13 @@ export class FormEvaluator {
           0.08,
           distance2D(lm[L.LEFT_SHOULDER], lm[L.RIGHT_SHOULDER])
         );
-        const normalizedOpen = (wristDist / shoulderWidth) * 60; // proxy angle-like metric
+        const normalizedOpen = (wristDist / shoulderWidth) * 60;
         const avgElbow = (leftElbowAngle + rightElbowAngle) / 2;
 
         angles = {
           'Siku Rata-rata': Math.round(avgElbow),
           'Bukaan Lengan': Math.round(normalizedOpen),
         };
-
-        repCompleted = this.updateRepState(normalizedOpen, {
-          direction: 'down-then-up',
-          startThreshold: 130,
-          peakThreshold: 55,
-          resetThreshold: 140,
-        });
 
         if (avgElbow < 130) {
           penalize(
@@ -251,22 +363,45 @@ export class FormEvaluator {
               message: 'Siku terlalu menekuk — gerakan berubah seperti press. Jaga siku ~150°–165°.',
               cue: 'Jangan terlalu menekuk siku',
             },
-            25
+            28
           );
         }
 
-        if (Math.abs(lm[L.LEFT_WRIST].y - lm[L.RIGHT_WRIST].y) > 0.1) {
+        const wristYDiff = Math.abs(lm[L.LEFT_WRIST].y - lm[L.RIGHT_WRIST].y);
+        if (wristYDiff > 0.14) {
           penalize(
             {
               id: 'fly-asymmetry',
+              jointIndices: [L.LEFT_WRIST, L.RIGHT_WRIST],
+              severity: 'error',
+              message: 'Tinggi kedua tangan sangat tidak simetris.',
+              cue: 'Sejajarkan tinggi kedua tangan',
+            },
+            26
+          );
+        } else if (wristYDiff > 0.09) {
+          penalize(
+            {
+              id: 'fly-asymmetry-warn',
               jointIndices: [L.LEFT_WRIST, L.RIGHT_WRIST],
               severity: 'warning',
               message: 'Tinggi kedua tangan kurang simetris.',
               cue: 'Sejajarkan kedua tangan',
             },
-            15
+            14
           );
         }
+
+        repResult = this.updateRepState(
+          normalizedOpen,
+          {
+            direction: 'down-then-up',
+            startThreshold: 130,
+            peakThreshold: 55,
+            resetThreshold: 140,
+          },
+          getFormContext()
+        );
         break;
       }
 
@@ -278,12 +413,6 @@ export class FormEvaluator {
           Siku: Math.round(elbowAngle),
           'Kemiringan Punggung': Math.round(torsoLean),
         };
-        repCompleted = this.updateRepState(elbowAngle, {
-          direction: 'down-then-up',
-          startThreshold: 145,
-          peakThreshold: 95,
-          resetThreshold: 150,
-        });
 
         if (torsoLean < 25) {
           penalize(
@@ -294,48 +423,103 @@ export class FormEvaluator {
               message: 'Torso terlalu tegak. Condongkan pinggul ke depan sekitar 35°–60°.',
               cue: 'Condongkan badan sedikit lebih ke depan',
             },
-            25
+            28
           );
-        } else if (torsoLean > 78) {
+        } else if (torsoLean > 80) {
           penalize(
             {
               id: 'row-too-flat',
               jointIndices: [idx.shoulder, idx.hip],
-              severity: 'warning',
-              message: 'Torso terlalu membungkuk rendah, jaga dada tetap terbuka.',
+              severity: 'error',
+              message: 'Torso terlalu membungkuk rendah, jaga dada tetap terbuka dan punggung rata.',
               cue: 'Angkat dada sedikit agar punggung rata',
             },
-            15
+            26
+          );
+        } else if (torsoLean > 72) {
+          penalize(
+            {
+              id: 'row-flat-warn',
+              jointIndices: [idx.shoulder, idx.hip],
+              severity: 'warning',
+              message: 'Torso agak terlalu rendah, jaga dada tetap terbuka.',
+              cue: 'Sedikit angkat dada',
+            },
+            12
           );
         }
+
+        repResult = this.updateRepState(
+          elbowAngle,
+          {
+            direction: 'down-then-up',
+            startThreshold: 145,
+            peakThreshold: 95,
+            resetThreshold: 150,
+          },
+          getFormContext()
+        );
         break;
       }
 
       case 'pull-up': {
         const avgElbow = (leftElbowAngle + rightElbowAngle) / 2;
+        const avgWristY = (lm[L.LEFT_WRIST].y + lm[L.RIGHT_WRIST].y) / 2;
+        const avgShoulderY = (lm[L.LEFT_SHOULDER].y + lm[L.RIGHT_SHOULDER].y) / 2;
+
         angles = {
           'Siku Kiri': Math.round(leftElbowAngle),
           'Siku Kanan': Math.round(rightElbowAngle),
         };
-        repCompleted = this.updateRepState(avgElbow, {
-          direction: 'down-then-up',
-          startThreshold: 145,
-          peakThreshold: 80,
-          resetThreshold: 150,
-        });
 
-        if (Math.abs(leftElbowAngle - rightElbowAngle) > 22) {
+        if (avgWristY > avgShoulderY + 0.08) {
+          penalize(
+            {
+              id: 'pullup-hands-low',
+              jointIndices: [L.LEFT_WRIST, L.RIGHT_WRIST],
+              severity: 'error',
+              message: 'Posisi tangan harus berada di atas bahu (memegang bar).',
+              cue: 'Angkat tangan ke atas memegang bar',
+            },
+            30
+          );
+        }
+
+        const elbowDiff = Math.abs(leftElbowAngle - rightElbowAngle);
+        if (elbowDiff > 28) {
           penalize(
             {
               id: 'pullup-asymmetry',
               jointIndices: [L.LEFT_ELBOW, L.RIGHT_ELBOW],
-              severity: 'warning',
-              message: 'Tarikan lengan kiri dan kanan tidak seimbang.',
+              severity: 'error',
+              message: 'Tarikan lengan kiri dan kanan sangat tidak seimbang.',
               cue: 'Tarik seimbang kiri dan kanan',
             },
-            18
+            26
+          );
+        } else if (elbowDiff > 20) {
+          penalize(
+            {
+              id: 'pullup-asymmetry-warn',
+              jointIndices: [L.LEFT_ELBOW, L.RIGHT_ELBOW],
+              severity: 'warning',
+              message: 'Tarikan lengan kiri dan kanan kurang seimbang.',
+              cue: 'Seimbangkan tarikan kedua lengan',
+            },
+            14
           );
         }
+
+        repResult = this.updateRepState(
+          avgElbow,
+          {
+            direction: 'down-then-up',
+            startThreshold: 145,
+            peakThreshold: 80,
+            resetThreshold: 150,
+          },
+          getFormContext()
+        );
         break;
       }
 
@@ -344,25 +528,54 @@ export class FormEvaluator {
           Siku: Math.round(elbowAngle),
           'Kemiringan Torso': Math.round(torsoLean),
         };
-        repCompleted = this.updateRepState(elbowAngle, {
-          direction: 'down-then-up',
-          startThreshold: 145,
-          peakThreshold: 95,
-          resetThreshold: 150,
-        });
 
-        if (torsoLean > 22) {
+        if (torsoLean > 25) {
           penalize(
             {
               id: 'facepull-lean',
               jointIndices: [idx.shoulder, idx.hip],
-              severity: 'warning',
+              severity: 'error',
               message: 'Torso terlalu condong. Pertahankan tubuh tegak dan gunakan otot punggung atas.',
               cue: 'Tegakkan badan, jangan condong',
             },
-            20
+            26
+          );
+        } else if (torsoLean > 18) {
+          penalize(
+            {
+              id: 'facepull-lean-warn',
+              jointIndices: [idx.shoulder, idx.hip],
+              severity: 'warning',
+              message: 'Torso mulai condong. Stabilkan posisi tubuh tetap tegak.',
+              cue: 'Jaga badan tetap tegak',
+            },
+            14
           );
         }
+
+        if (lm[idx.elbow].y - lm[idx.shoulder].y > 0.14) {
+          penalize(
+            {
+              id: 'facepull-elbow-low',
+              jointIndices: [idx.shoulder, idx.elbow],
+              severity: 'error',
+              message: 'Siku terlalu rendah. Angkat siku sejajar bahu saat menarik ke arah wajah.',
+              cue: 'Angkat siku sejajar bahu',
+            },
+            26
+          );
+        }
+
+        repResult = this.updateRepState(
+          elbowAngle,
+          {
+            direction: 'down-then-up',
+            startThreshold: 145,
+            peakThreshold: 95,
+            resetThreshold: 150,
+          },
+          getFormContext()
+        );
         break;
       }
 
@@ -371,16 +584,26 @@ export class FormEvaluator {
       // ------------------------------------------------------------------
       case 'overhead-press': {
         const avgElbow = (leftElbowAngle + rightElbowAngle) / 2;
+        const avgWristY = (lm[L.LEFT_WRIST].y + lm[L.RIGHT_WRIST].y) / 2;
+        const avgShoulderY = (lm[L.LEFT_SHOULDER].y + lm[L.RIGHT_SHOULDER].y) / 2;
+
         angles = {
           'Siku Rata-rata': Math.round(avgElbow),
           'Tegak Torso': Math.round(torsoLean),
         };
-        repCompleted = this.updateRepState(avgElbow, {
-          direction: 'up-then-down',
-          startThreshold: 105,
-          peakThreshold: 160,
-          resetThreshold: 95,
-        });
+
+        if (avgWristY > avgShoulderY + 0.12) {
+          penalize(
+            {
+              id: 'ohp-hands-low',
+              jointIndices: [L.LEFT_WRIST, L.RIGHT_WRIST],
+              severity: 'error',
+              message: 'Posisikan tangan setinggi atau di atas bahu untuk mendorong ke atas.',
+              cue: 'Angkat tangan ke posisi bahu',
+            },
+            28
+          );
+        }
 
         if (torsoLean > 20) {
           penalize(
@@ -391,21 +614,45 @@ export class FormEvaluator {
               message: 'Punggung terlalu condong ke belakang. Kencangkan perut dan bokong.',
               cue: 'Kencangkan perut, jangan melengkung',
             },
-            25
+            28
           );
         }
-        if (Math.abs(leftElbowAngle - rightElbowAngle) > 20) {
+
+        const elbowDiff = Math.abs(leftElbowAngle - rightElbowAngle);
+        if (elbowDiff > 25) {
           penalize(
             {
               id: 'ohp-asym',
               jointIndices: [L.LEFT_ELBOW, L.RIGHT_ELBOW],
+              severity: 'error',
+              message: 'Dorongan kedua lengan sangat tidak sejajar.',
+              cue: 'Dorong kedua tangan sejajar',
+            },
+            26
+          );
+        } else if (elbowDiff > 18) {
+          penalize(
+            {
+              id: 'ohp-asym-warn',
+              jointIndices: [L.LEFT_ELBOW, L.RIGHT_ELBOW],
               severity: 'warning',
               message: 'Dorongan kedua lengan kurang sejajar.',
-              cue: 'Dorong kedua tangan sejajar',
+              cue: 'Sejajarkan dorongan kedua tangan',
             },
             12
           );
         }
+
+        repResult = this.updateRepState(
+          avgElbow,
+          {
+            direction: 'up-then-down',
+            startThreshold: 105,
+            peakThreshold: 160,
+            resetThreshold: 95,
+          },
+          getFormContext()
+        );
         break;
       }
 
@@ -415,37 +662,79 @@ export class FormEvaluator {
           'Bahu Kiri': Math.round(leftShoulderAngle),
           'Bahu Kanan': Math.round(rightShoulderAngle),
         };
-        repCompleted = this.updateRepState(avgShoulder, {
-          direction: 'up-then-down',
-          startThreshold: 32,
-          peakThreshold: 78,
-          resetThreshold: 28,
-        });
 
-        if (avgShoulder > 108) {
+        if (torsoLean > 18) {
+          penalize(
+            {
+              id: 'latraise-swing',
+              jointIndices: [idx.shoulder, idx.hip],
+              severity: 'error',
+              message: 'Badan ikut mengayun. Jaga torso tetap tegak dan stabil.',
+              cue: 'Tegakkan badan, jangan mengayun',
+            },
+            26
+          );
+        }
+
+        if (avgShoulder > 112) {
           penalize(
             {
               id: 'latraise-too-high',
               jointIndices: [L.LEFT_SHOULDER, L.RIGHT_SHOULDER],
-              severity: 'warning',
-              message: 'Lengan terlalu tinggi (> 105°). Berhenti sejajar bahu (~90°) agar fokus ke Lateral Delt.',
+              severity: 'error',
+              message: 'Lengan terlalu tinggi (> 112°). Berhenti sejajar bahu (~90°) agar fokus ke Lateral Delt.',
               cue: 'Cukup angkat sejajar bahu',
             },
-            20
+            26
           );
-        }
-        if (Math.abs(leftShoulderAngle - rightShoulderAngle) > 18) {
+        } else if (avgShoulder > 105) {
           penalize(
             {
-              id: 'latraise-asym',
-              jointIndices: [L.LEFT_ELBOW, L.RIGHT_ELBOW],
+              id: 'latraise-high-warn',
+              jointIndices: [L.LEFT_SHOULDER, L.RIGHT_SHOULDER],
               severity: 'warning',
-              message: 'Ketinggian lengan kiri dan kanan berbeda.',
-              cue: 'Sejajarkan kedua lengan',
+              message: 'Lengan sedikit terlalu tinggi. Berhenti sejajar bahu (~90°).',
+              cue: 'Berhenti sejajar bahu',
             },
             14
           );
         }
+
+        const shoulderDiff = Math.abs(leftShoulderAngle - rightShoulderAngle);
+        if (shoulderDiff > 24) {
+          penalize(
+            {
+              id: 'latraise-asym',
+              jointIndices: [L.LEFT_ELBOW, L.RIGHT_ELBOW],
+              severity: 'error',
+              message: 'Ketinggian lengan kiri dan kanan sangat berbeda.',
+              cue: 'Sejajarkan kedua lengan',
+            },
+            26
+          );
+        } else if (shoulderDiff > 16) {
+          penalize(
+            {
+              id: 'latraise-asym-warn',
+              jointIndices: [L.LEFT_ELBOW, L.RIGHT_ELBOW],
+              severity: 'warning',
+              message: 'Ketinggian lengan kiri dan kanan sedikit berbeda.',
+              cue: 'Sejajarkan kedua lengan',
+            },
+            12
+          );
+        }
+
+        repResult = this.updateRepState(
+          avgShoulder,
+          {
+            direction: 'up-then-down',
+            startThreshold: 32,
+            peakThreshold: 78,
+            resetThreshold: 28,
+          },
+          getFormContext()
+        );
         break;
       }
 
@@ -454,12 +743,6 @@ export class FormEvaluator {
           Bahu: Math.round(shoulderAngle),
           'Tegak Torso': Math.round(torsoLean),
         };
-        repCompleted = this.updateRepState(shoulderAngle, {
-          direction: 'up-then-down',
-          startThreshold: 30,
-          peakThreshold: 78,
-          resetThreshold: 26,
-        });
 
         if (torsoLean > 18) {
           penalize(
@@ -470,9 +753,46 @@ export class FormEvaluator {
               message: 'Badan mengayun untuk mengangkat beban. Stabilkan core.',
               cue: 'Jangan mengayunkan badan',
             },
-            25
+            28
           );
         }
+
+        if (shoulderAngle > 115) {
+          penalize(
+            {
+              id: 'frontraise-too-high',
+              jointIndices: [idx.shoulder, idx.elbow],
+              severity: 'error',
+              message: 'Lengan terangkat terlalu tinggi (> 115°). Cukup sejajar bahu (~90°).',
+              cue: 'Cukup angkat sejajar bahu',
+            },
+            26
+          );
+        }
+
+        if (elbowAngle < 125) {
+          penalize(
+            {
+              id: 'frontraise-elbow-bend',
+              jointIndices: [idx.elbow],
+              severity: 'error',
+              message: 'Siku terlalu menekuk. Jaga lengan hampir lurus saat mengangkat ke depan.',
+              cue: 'Luruskan lengan ke depan',
+            },
+            26
+          );
+        }
+
+        repResult = this.updateRepState(
+          shoulderAngle,
+          {
+            direction: 'up-then-down',
+            startThreshold: 30,
+            peakThreshold: 78,
+            resetThreshold: 26,
+          },
+          getFormContext()
+        );
         break;
       }
 
@@ -485,12 +805,6 @@ export class FormEvaluator {
           Siku: Math.round(elbowAngle),
           'Stabilitas Bahu': Math.round(shoulderAngle),
         };
-        repCompleted = this.updateRepState(elbowAngle, {
-          direction: 'down-then-up',
-          startThreshold: 140,
-          peakThreshold: 55,
-          resetThreshold: 150,
-        });
 
         if (shoulderAngle > 34) {
           penalize(
@@ -504,18 +818,40 @@ export class FormEvaluator {
             28
           );
         }
-        if (torsoLean > 18) {
+        if (torsoLean > 20) {
           penalize(
             {
               id: 'curl-torso-swing',
               jointIndices: [idx.shoulder, idx.hip],
-              severity: 'warning',
-              message: 'Torso ikut mengayun. Kurangi momentum dan tegakkan punggung.',
+              severity: 'error',
+              message: 'Torso terlalu mengayun. Kurangi momentum dan tegakkan punggung.',
               cue: 'Tegakkan punggung, jangan mengayun',
             },
-            15
+            26
+          );
+        } else if (torsoLean > 14) {
+          penalize(
+            {
+              id: 'curl-torso-warn',
+              jointIndices: [idx.shoulder, idx.hip],
+              severity: 'warning',
+              message: 'Torso mulai ikut mengayun. Tegakkan punggung.',
+              cue: 'Jaga punggung tetap tegak',
+            },
+            12
           );
         }
+
+        repResult = this.updateRepState(
+          elbowAngle,
+          {
+            direction: 'down-then-up',
+            startThreshold: 140,
+            peakThreshold: 55,
+            resetThreshold: 150,
+          },
+          getFormContext()
+        );
         break;
       }
 
@@ -524,12 +860,6 @@ export class FormEvaluator {
           Siku: Math.round(elbowAngle),
           'Posisi Lengan Atas': Math.round(shoulderAngle),
         };
-        repCompleted = this.updateRepState(elbowAngle, {
-          direction: 'down-then-up',
-          startThreshold: 145,
-          peakThreshold: 80,
-          resetThreshold: 155,
-        });
 
         if (shoulderAngle < 135) {
           penalize(
@@ -540,9 +870,33 @@ export class FormEvaluator {
               message: 'Lengan atas turun ke depan. Jaga siku mengarah lurus ke atas di samping telinga.',
               cue: 'Angkat siku mengarah ke atas',
             },
+            28
+          );
+        }
+
+        if (torsoLean > 20) {
+          penalize(
+            {
+              id: 'tricep-torso-lean',
+              jointIndices: [idx.shoulder, idx.hip],
+              severity: 'error',
+              message: 'Punggung condong. Kencangkan perut dan jaga torso tetap tegak.',
+              cue: 'Tegakkan badan dan kencangkan perut',
+            },
             26
           );
         }
+
+        repResult = this.updateRepState(
+          elbowAngle,
+          {
+            direction: 'down-then-up',
+            startThreshold: 145,
+            peakThreshold: 80,
+            resetThreshold: 155,
+          },
+          getFormContext()
+        );
         break;
       }
 
@@ -555,12 +909,6 @@ export class FormEvaluator {
           Pinggul: Math.round(hipAngle),
           'Kemiringan Torso': Math.round(torsoLean),
         };
-        repCompleted = this.updateRepState(kneeAngle, {
-          direction: 'down-then-up',
-          startThreshold: 155,
-          peakThreshold: 98,
-          resetThreshold: 162,
-        });
 
         if (torsoLean > 46) {
           penalize(
@@ -598,6 +946,17 @@ export class FormEvaluator {
             12
           );
         }
+
+        repResult = this.updateRepState(
+          kneeAngle,
+          {
+            direction: 'down-then-up',
+            startThreshold: 155,
+            peakThreshold: 98,
+            resetThreshold: 162,
+          },
+          getFormContext()
+        );
         break;
       }
 
@@ -606,12 +965,6 @@ export class FormEvaluator {
           'Hip Hinge': Math.round(hipAngle),
           Lutut: Math.round(kneeAngle),
         };
-        repCompleted = this.updateRepState(hipAngle, {
-          direction: 'down-then-up',
-          startThreshold: 158,
-          peakThreshold: 110,
-          resetThreshold: 165,
-        });
 
         if (kneeAngle < 138) {
           penalize(
@@ -625,6 +978,17 @@ export class FormEvaluator {
             28
           );
         }
+
+        repResult = this.updateRepState(
+          hipAngle,
+          {
+            direction: 'down-then-up',
+            startThreshold: 158,
+            peakThreshold: 110,
+            resetThreshold: 165,
+          },
+          getFormContext()
+        );
         break;
       }
 
@@ -637,12 +1001,6 @@ export class FormEvaluator {
           'Lutut Depan': Math.round(minKnee),
           'Tegak Torso': Math.round(torsoLean),
         };
-        repCompleted = this.updateRepState(minKnee, {
-          direction: 'down-then-up',
-          startThreshold: 150,
-          peakThreshold: 100,
-          resetThreshold: 158,
-        });
 
         if (torsoLean > 24) {
           penalize(
@@ -653,9 +1011,20 @@ export class FormEvaluator {
               message: 'Torso terlalu condong ke depan. Jaga punggung tegak vertikal.',
               cue: 'Tegakkan punggung saat turun',
             },
-            24
+            26
           );
         }
+
+        repResult = this.updateRepState(
+          minKnee,
+          {
+            direction: 'down-then-up',
+            startThreshold: 150,
+            peakThreshold: 100,
+            resetThreshold: 158,
+          },
+          getFormContext()
+        );
         break;
       }
 
@@ -667,7 +1036,34 @@ export class FormEvaluator {
           'Garis Tubuh': Math.round(bodyLineAngle),
           Siku: Math.round(elbowAngle),
         };
+        const isHorizontal = torsoLean >= 55;
+        const isElbowBentProperly = elbowAngle >= 55 && elbowAngle <= 135;
         const isGoodLine = bodyLineAngle >= 162 && bodyLineAngle <= 185;
+
+        if (!isHorizontal) {
+          penalize(
+            {
+              id: 'plank-posture',
+              jointIndices: [idx.shoulder, idx.hip],
+              severity: 'error',
+              message: 'Posisi tubuh harus horizontal di matras untuk Forearm Plank.',
+              cue: 'Ambil posisi plank horizontal',
+            },
+            40
+          );
+        }
+        if (!isElbowBentProperly) {
+          penalize(
+            {
+              id: 'plank-elbow',
+              jointIndices: [idx.shoulder, idx.elbow, idx.wrist],
+              severity: 'error',
+              message: 'Tekuk siku sekitar 90° tepat di bawah bahu untuk Forearm Plank.',
+              cue: 'Tumpu berat badan pada lengan bawah',
+            },
+            25
+          );
+        }
         if (!isGoodLine) {
           penalize(
             {
@@ -679,19 +1075,24 @@ export class FormEvaluator {
             },
             35
           );
-        } else {
+        }
+
+        const isGoodPlank = isHorizontal && isElbowBentProperly && isGoodLine;
+        if (isGoodPlank) {
           this.holdSeconds += dtSeconds;
         }
 
         return {
           repCount: Math.floor(this.holdSeconds),
-          phase: isGoodLine ? 'bottom' : 'idle',
+          invalidRepCount: this.invalidRepCount,
+          phase: isGoodPlank ? 'bottom' : 'idle',
           formScore: score,
           angles,
           issues,
-          isHoldingGoodForm: isGoodLine,
+          isHoldingGoodForm: isGoodPlank,
           holdSeconds: Number(this.holdSeconds.toFixed(1)),
           repCompletedThisFrame: false,
+          repRejectedThisFrame: false,
         };
       }
 
@@ -700,25 +1101,43 @@ export class FormEvaluator {
           Pinggul: Math.round(bodyLineAngle),
           Lutut: Math.round(kneeAngle),
         };
-        repCompleted = this.updateRepState(bodyLineAngle, {
-          direction: 'down-then-up',
-          startThreshold: 150,
-          peakThreshold: 105,
-          resetThreshold: 158,
-        });
+
+        if (torsoLean < 55) {
+          penalize(
+            {
+              id: 'legraise-posture',
+              jointIndices: [idx.shoulder, idx.hip],
+              severity: 'error',
+              message: 'Posisi punggung harus berbaring telentang di matras.',
+              cue: 'Berbaring telentang di matras',
+            },
+            35
+          );
+        }
 
         if (kneeAngle < 140) {
           penalize(
             {
               id: 'legraise-knee-bend',
               jointIndices: [idx.knee],
-              severity: 'warning',
-              message: 'Usahakan kaki tetap lurus saat mengangkat untuk tegangan perut bawah maksimal.',
+              severity: 'error',
+              message: 'Lutut terlalu menekuk. Luruskan kedua kaki saat mengangkat untuk tegangan perut bawah maksimal.',
               cue: 'Luruskan kedua kaki',
             },
-            18
+            26
           );
         }
+
+        repResult = this.updateRepState(
+          bodyLineAngle,
+          {
+            direction: 'down-then-up',
+            startThreshold: 150,
+            peakThreshold: 105,
+            resetThreshold: 158,
+          },
+          getFormContext()
+        );
         break;
       }
 
@@ -726,12 +1145,43 @@ export class FormEvaluator {
         angles = {
           'Fleksi Torso': Math.round(hipAngle),
         };
-        repCompleted = this.updateRepState(hipAngle, {
-          direction: 'down-then-up',
-          startThreshold: 122,
-          peakThreshold: 92,
-          resetThreshold: 126,
-        });
+
+        if (torsoLean < 25) {
+          penalize(
+            {
+              id: 'crunch-posture',
+              jointIndices: [idx.shoulder, idx.hip],
+              severity: 'error',
+              message: 'Berbaring telentang di matras untuk melakukan Crunch.',
+              cue: 'Berbaring telentang di matras',
+            },
+            35
+          );
+        }
+
+        if (kneeAngle > 150) {
+          penalize(
+            {
+              id: 'crunch-knee-straight',
+              jointIndices: [idx.knee],
+              severity: 'warning',
+              message: 'Tekuk lutut dengan telapak kaki menapak lantai saat melakukan Crunch.',
+              cue: 'Tekuk lutut dan napakkan kaki',
+            },
+            14
+          );
+        }
+
+        repResult = this.updateRepState(
+          hipAngle,
+          {
+            direction: 'down-then-up',
+            startThreshold: 122,
+            peakThreshold: 92,
+            resetThreshold: 126,
+          },
+          getFormContext()
+        );
         break;
       }
 
@@ -745,43 +1195,170 @@ export class FormEvaluator {
 
     return {
       repCount: this.repCount,
+      invalidRepCount: this.invalidRepCount,
       phase: this.phase,
       formScore: score,
       angles,
       issues,
-      repCompletedThisFrame: repCompleted,
+      repCompletedThisFrame: repResult.completed,
+      repRejectedThisFrame: repResult.rejected,
+      repRejectedReason: repResult.rejectedReason,
     };
   }
 
-  private updateRepState(metric: number, cfg: RepConfig): boolean {
+  private getRequiredLandmarks(idx: {
+    shoulder: number;
+    elbow: number;
+    wrist: number;
+    hip: number;
+    knee: number;
+    ankle: number;
+  }): number[] {
+    switch (this.exerciseId) {
+      case 'push-up':
+      case 'forearm-plank':
+        return [idx.shoulder, idx.elbow, idx.wrist, idx.hip, idx.ankle];
+      case 'dumbbell-bench-press':
+      case 'bent-over-row':
+      case 'face-pull':
+      case 'front-raise':
+      case 'bicep-curl':
+      case 'hammer-curl':
+      case 'overhead-tricep-extension':
+        return [idx.shoulder, idx.elbow, idx.wrist, idx.hip];
+      case 'chest-fly':
+      case 'pull-up':
+        return [
+          L.LEFT_SHOULDER,
+          L.RIGHT_SHOULDER,
+          L.LEFT_ELBOW,
+          L.RIGHT_ELBOW,
+          L.LEFT_WRIST,
+          L.RIGHT_WRIST,
+        ];
+      case 'overhead-press':
+        return [
+          L.LEFT_SHOULDER,
+          L.RIGHT_SHOULDER,
+          L.LEFT_ELBOW,
+          L.RIGHT_ELBOW,
+          L.LEFT_WRIST,
+          L.RIGHT_WRIST,
+          idx.hip,
+        ];
+      case 'lateral-raise':
+        return [
+          L.LEFT_SHOULDER,
+          L.RIGHT_SHOULDER,
+          L.LEFT_ELBOW,
+          L.RIGHT_ELBOW,
+          L.LEFT_HIP,
+          L.RIGHT_HIP,
+        ];
+      case 'squat':
+      case 'romanian-deadlift':
+      case 'lying-leg-raise':
+        return [idx.shoulder, idx.hip, idx.knee, idx.ankle];
+      case 'forward-lunge':
+        return [
+          idx.shoulder,
+          idx.hip,
+          L.LEFT_KNEE,
+          L.LEFT_ANKLE,
+          L.RIGHT_KNEE,
+          L.RIGHT_ANKLE,
+        ];
+      case 'crunch':
+        return [idx.shoulder, idx.hip, idx.knee];
+      default:
+        return [idx.shoulder, idx.elbow, idx.hip, idx.knee];
+    }
+  }
+
+  private recordActiveRepForm(form: RepFormContext): void {
+    this.repMinScore = Math.min(this.repMinScore, form.formScore);
+    if (form.hasFormError) {
+      this.repHadError = true;
+      if (!this.repErrorReason && form.primaryErrorReason) {
+        this.repErrorReason = form.primaryErrorReason;
+      }
+    }
+  }
+
+  private finalizeRepAttempt(): RepUpdateResult {
+    const isGoodFormRep = !this.repHadError && this.repMinScore >= MIN_VALID_REP_SCORE;
+    const rejectedReason =
+      this.repErrorReason ?? 'Form belum sesuai standar selama gerakan berlangsung.';
+
+    this.resetCurrentRepTracking();
+
+    if (isGoodFormRep) {
+      this.repCount += 1;
+      return { completed: true, rejected: false };
+    }
+
+    this.invalidRepCount += 1;
+    return {
+      completed: false,
+      rejected: true,
+      rejectedReason,
+    };
+  }
+
+  private updateRepState(
+    metric: number,
+    cfg: RepConfig,
+    form: RepFormContext
+  ): RepUpdateResult {
     if (cfg.direction === 'down-then-up') {
       if (this.phase === 'idle' && metric < cfg.startThreshold) {
         this.phase = 'eccentric';
         this.reachedPeak = false;
+        this.repHadError = false;
+        this.repMinScore = 100;
+        this.repErrorReason = null;
       }
+
+      if (this.phase !== 'idle') {
+        this.recordActiveRepForm(form);
+      }
+
       if ((this.phase === 'eccentric' || this.phase === 'bottom') && metric <= cfg.peakThreshold) {
         this.phase = 'bottom';
         this.reachedPeak = true;
       }
+
       if (this.phase === 'bottom' && metric > cfg.peakThreshold + 8) {
         this.phase = 'concentric';
       }
+
+      if (this.phase === 'eccentric' && !this.reachedPeak && metric >= cfg.resetThreshold) {
+        // Partial movement aborted before reaching required depth/peak
+        this.resetCurrentRepTracking();
+        return { completed: false, rejected: false };
+      }
+
       if (
         (this.phase === 'concentric' || this.phase === 'bottom') &&
         this.reachedPeak &&
         metric >= cfg.resetThreshold
       ) {
-        this.repCount += 1;
-        this.phase = 'idle';
-        this.reachedPeak = false;
-        return true;
+        return this.finalizeRepAttempt();
       }
     } else {
       // up-then-down (e.g. OHP, Lateral Raise, Front Raise)
       if (this.phase === 'idle' && metric > cfg.startThreshold) {
         this.phase = 'concentric';
         this.reachedPeak = false;
+        this.repHadError = false;
+        this.repMinScore = 100;
+        this.repErrorReason = null;
       }
+
+      if (this.phase !== 'idle') {
+        this.recordActiveRepForm(form);
+      }
+
       if (
         (this.phase === 'concentric' || this.phase === 'bottom') &&
         metric >= cfg.peakThreshold
@@ -789,20 +1366,26 @@ export class FormEvaluator {
         this.phase = 'bottom';
         this.reachedPeak = true;
       }
+
       if (this.phase === 'bottom' && metric < cfg.peakThreshold - 8) {
         this.phase = 'eccentric';
       }
+
+      if (this.phase === 'concentric' && !this.reachedPeak && metric <= cfg.resetThreshold) {
+        // Partial movement aborted before reaching required peak
+        this.resetCurrentRepTracking();
+        return { completed: false, rejected: false };
+      }
+
       if (
         (this.phase === 'eccentric' || this.phase === 'bottom') &&
         this.reachedPeak &&
         metric <= cfg.resetThreshold
       ) {
-        this.repCount += 1;
-        this.phase = 'idle';
-        this.reachedPeak = false;
-        return true;
+        return this.finalizeRepAttempt();
       }
     }
-    return false;
+
+    return { completed: false, rejected: false };
   }
 }

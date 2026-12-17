@@ -33,11 +33,14 @@
 # Install dependencies
 npm install
 
-# Start development server
+# Start development server (localhost)
 npm run dev
+
+# Start HTTPS development server (required for camera access over LAN IP, e.g. from a phone)
+npm run dev:https
 ```
 
-Open `http://localhost:3000` in your browser.
+Open `http://localhost:3000` in your browser, or `https://<your-lan-ip>:3000` when testing from another device on the same network (browsers require HTTPS to access the camera on non-localhost addresses).
 
 ### Verification & Build
 

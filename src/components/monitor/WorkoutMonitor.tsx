@@ -6,14 +6,15 @@ import {
   Camera,
   CheckCircle2,
   Eye,
-  FlipHorizontal,
   Play,
   RotateCcw,
   Save,
   Square,
+  SwitchCamera,
   Upload,
   Volume2,
   VolumeX,
+  XCircle,
 } from 'lucide-react';
 import { ExerciseDefinition } from '@/types/exercise';
 import { FrameEvaluation, Landmark, POSE_CONNECTIONS } from '@/types/pose';
@@ -37,9 +38,13 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
 
   const [mode, setMode] = useState<'camera' | 'video'>('camera');
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [isMirrored, setIsMirrored] = useState(true);
+  const [isSwitchingCamera, setIsSwitchingCamera] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
   const [modelStatus, setModelStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isInsecureOrigin, setIsInsecureOrigin] = useState(false);
+  const [rejectedNotice, setRejectedNotice] = useState<string | null>(null);
   const [audioEnabled, setAudioEnabled] = useState(true);
   const [showGhost, setShowGhost] = useState(false);
   const [showMiniDemo, setShowMiniDemo] = useState(true);
@@ -48,6 +53,7 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
 
   const [evaluation, setEvaluation] = useState<FrameEvaluation>({
     repCount: 0,
+    invalidRepCount: 0,
     phase: 'idle',
     formScore: 100,
     angles: {},
@@ -57,7 +63,10 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const activeDeviceIdRef = useRef<string | undefined>(undefined);
+  const mirrorRef = useRef<boolean>(true);
   const rafRef = useRef<number>(0);
+  const rejectedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const evaluatorRef = useRef<FormEvaluator>(new FormEvaluator(exercise.id));
   const audioCoachRef = useRef<AudioCoach>(new AudioCoach());
   const sessionStartRef = useRef<number | null>(null);
@@ -68,6 +77,11 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
 
   // Preload bundled local MediaPipe model as soon as the monitor mounts
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const insecure =
+        !window.isSecureContext || !navigator.mediaDevices?.getUserMedia;
+      setIsInsecureOrigin(insecure);
+    }
     let active = true;
     setModelStatus('loading');
     preloadPoseLandmarker().then((lm) => {
@@ -102,12 +116,17 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
+    activeDeviceIdRef.current = undefined;
+    if (videoRef.current && videoRef.current.srcObject) {
+      videoRef.current.srcObject = null;
+    }
     setIsRunning(false);
   }, []);
 
   useEffect(() => {
     return () => {
       stopStream();
+      if (rejectedTimerRef.current) clearTimeout(rejectedTimerRef.current);
       if (videoUrl) URL.revokeObjectURL(videoUrl);
     };
   }, [stopStream, videoUrl]);
@@ -184,13 +203,15 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
   );
 
   const runDetectionLoop = useCallback(
-    async (mirror: boolean) => {
+    async (preserveSessionStart = false) => {
       setModelStatus('loading');
       setErrorMsg(null);
       try {
         const landmarker = await getPoseLandmarker();
         setModelStatus('ready');
-        sessionStartRef.current = Date.now();
+        if (!preserveSessionStart || !sessionStartRef.current) {
+          sessionStartRef.current = Date.now();
+        }
         lastVideoTimeRef.current = -1;
 
         const processFrame = () => {
@@ -228,6 +249,18 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
                 }
                 if (evalResult.repCompletedThisFrame) {
                   audioCoachRef.current.playRepChime();
+                } else if (evalResult.repRejectedThisFrame) {
+                  audioCoachRef.current.playRejectTone();
+                  const reason =
+                    evalResult.repRejectedReason ?? 'Form belum sesuai standar.';
+                  setRejectedNotice(reason);
+                  if (rejectedTimerRef.current) {
+                    clearTimeout(rejectedTimerRef.current);
+                  }
+                  rejectedTimerRef.current = setTimeout(() => {
+                    setRejectedNotice(null);
+                  }, 3500);
+                  audioCoachRef.current.speakCue('Repetisi tidak dihitung, perbaiki form');
                 } else if (evalResult.issues[0]?.severity === 'error') {
                   audioCoachRef.current.speakCue(evalResult.issues[0].cue);
                 }
@@ -235,7 +268,14 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
 
               const ctx = canvas.getContext('2d');
               if (ctx) {
-                drawSkeleton(ctx, canvas.width, canvas.height, landmarks, evalResult, mirror);
+                drawSkeleton(
+                  ctx,
+                  canvas.width,
+                  canvas.height,
+                  landmarks,
+                  evalResult,
+                  mirrorRef.current
+                );
               }
             }
           }
@@ -257,36 +297,212 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
     [drawSkeleton]
   );
 
-  const startCamera = async () => {
-    stopStream();
-    setSavedNotice(false);
-    setErrorMsg(null);
-    evaluatorRef.current.reset();
-    scoreSamplesRef.current = [];
-    issueCountsRef.current = {};
+  const openCameraStream = async (
+    targetFacing: 'user' | 'environment',
+    excludeDeviceId?: string,
+    allowSingleCameraFallback = true
+  ): Promise<{ stream: MediaStream; actualFacing: 'user' | 'environment' }> => {
+    if (
+      typeof window !== 'undefined' &&
+      (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia)
+    ) {
+      throw new Error(
+        `Browser memblokir kamera di alamat HTTP (${window.location.origin}). Jalankan "npm run dev:https" lalu buka dengan https://, atau gunakan http://localhost:3000.`
+      );
+    }
 
+    const resolveActualFacing = (
+      track: MediaStreamTrack | undefined,
+      fallback: 'user' | 'environment'
+    ): 'user' | 'environment' => {
+      const reported = track?.getSettings?.().facingMode;
+      if (reported === 'user' || reported === 'environment') {
+        return reported;
+      }
+      const label = track?.label?.toLowerCase() ?? '';
+      if (/back|rear|environment|belakang/.test(label)) return 'environment';
+      if (/front|user|facetime|depan/.test(label)) return 'user';
+      return fallback;
+    };
+
+    // 1. Try exact facingMode first so mobile/Capacitor devices switch physical lenses
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
-          facingMode,
+          facingMode: { exact: targetFacing },
           width: { ideal: 1280 },
           height: { ideal: 720 },
         },
         audio: false,
       });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
+      const track = stream.getVideoTracks()[0];
+      return { stream, actualFacing: resolveActualFacing(track, targetFacing) };
+    } catch {
+      // Exact facingMode not supported or camera not found — try deviceId selection
+    }
+
+    // 2. Enumerate video devices and select matching / alternate physical camera
+    try {
+      const devices = navigator.mediaDevices?.enumerateDevices
+        ? await navigator.mediaDevices.enumerateDevices()
+        : [];
+      const videoInputs = devices.filter((d) => d.kind === 'videoinput');
+      const matcher =
+        targetFacing === 'environment'
+          ? /back|rear|environment|belakang/i
+          : /front|user|facetime|depan/i;
+
+      const labeledMatch = videoInputs.find(
+        (d) => d.deviceId !== excludeDeviceId && matcher.test(d.label)
+      );
+      const alternateCamera =
+        labeledMatch ?? videoInputs.find((d) => d.deviceId !== excludeDeviceId);
+
+      if (alternateCamera) {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            deviceId: { exact: alternateCamera.deviceId },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+          audio: false,
+        });
+        const track = stream.getVideoTracks()[0];
+        return { stream, actualFacing: resolveActualFacing(track, targetFacing) };
       }
-      setIsRunning(true);
-      await runDetectionLoop(facingMode === 'user');
+    } catch {
+      // Fall through to ideal fallback if allowed
+    }
+
+    if (!allowSingleCameraFallback) {
+      throw new Error('Perangkat ini hanya memiliki 1 kamera.');
+    }
+
+    // 3. Initial startup fallback for single-camera devices (e.g. laptops)
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: targetFacing },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+      },
+      audio: false,
+    });
+    const track = stream.getVideoTracks()[0];
+    return { stream, actualFacing: resolveActualFacing(track, 'user') };
+  };
+
+  const attachStreamAndRun = async (
+    stream: MediaStream,
+    actualFacing: 'user' | 'environment',
+    preserveSession = false
+  ) => {
+    streamRef.current = stream;
+    const track = stream.getVideoTracks()[0];
+    activeDeviceIdRef.current = track?.getSettings?.().deviceId;
+    const shouldMirror = actualFacing === 'user';
+    mirrorRef.current = shouldMirror;
+    setFacingMode(actualFacing);
+    setIsMirrored(shouldMirror);
+
+    if (videoRef.current) {
+      videoRef.current.srcObject = stream;
+      await videoRef.current.play();
+    }
+    setIsRunning(true);
+    await runDetectionLoop(preserveSession);
+  };
+
+  const startCamera = async (requestedFacing?: 'user' | 'environment') => {
+    const targetFacing = requestedFacing ?? facingMode;
+    stopStream();
+    setSavedNotice(false);
+    setErrorMsg(null);
+    setRejectedNotice(null);
+    evaluatorRef.current.reset();
+    scoreSamplesRef.current = [];
+    issueCountsRef.current = {};
+
+    try {
+      const { stream, actualFacing } = await openCameraStream(targetFacing, undefined, true);
+      await attachStreamAndRun(stream, actualFacing, false);
     } catch (err) {
       setErrorMsg(
         err instanceof Error
           ? `Tidak dapat mengakses kamera: ${err.message}`
           : 'Izin kamera ditolak atau kamera tidak ditemukan.'
       );
+    }
+  };
+
+  const handleToggleCamera = async () => {
+    if (isSwitchingCamera) return;
+    const nextFacing: 'user' | 'environment' =
+      facingMode === 'user' ? 'environment' : 'user';
+
+    if (!isRunning) {
+      setFacingMode(nextFacing);
+      setIsMirrored(nextFacing === 'user');
+      mirrorRef.current = nextFacing === 'user';
+      return;
+    }
+
+    setIsSwitchingCamera(true);
+    setErrorMsg(null);
+
+    try {
+      if (!navigator.mediaDevices?.enumerateDevices) {
+        setErrorMsg(
+          'Browser tidak mengizinkan akses daftar kamera pada koneksi HTTP non-localhost. Gunakan HTTPS (npm run dev:https) atau localhost.'
+        );
+        return;
+      }
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const videoInputs = devices.filter((d) => d.kind === 'videoinput');
+      if (videoInputs.length <= 1) {
+        setErrorMsg(
+          'Perangkat ini hanya memiliki 1 kamera, tidak dapat beralih antara kamera depan dan belakang.'
+        );
+        return;
+      }
+
+      const previousDeviceId = activeDeviceIdRef.current;
+      const previousFacing = facingMode;
+
+      // Stop active camera tracks first so mobile hardware releases the lens
+      if (rafRef.current) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = 0;
+      }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      }
+
+      try {
+        const { stream, actualFacing } = await openCameraStream(
+          nextFacing,
+          previousDeviceId,
+          false
+        );
+        await attachStreamAndRun(stream, actualFacing, true);
+      } catch (switchErr) {
+        // Restore previous camera if switching failed
+        const fallback = await openCameraStream(previousFacing, undefined, true);
+        await attachStreamAndRun(fallback.stream, fallback.actualFacing, true);
+        setErrorMsg(
+          switchErr instanceof Error
+            ? `Gagal beralih kamera: ${switchErr.message}`
+            : 'Gagal beralih ke kamera lain.'
+        );
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? `Gagal beralih kamera: ${err.message}`
+          : 'Gagal beralih kamera.'
+      );
+    } finally {
+      setIsSwitchingCamera(false);
     }
   };
 
@@ -311,6 +527,9 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
     evaluatorRef.current.reset();
     scoreSamplesRef.current = [];
     issueCountsRef.current = {};
+    setRejectedNotice(null);
+    mirrorRef.current = false;
+    setIsMirrored(false);
     video.currentTime = 0;
     await video.play();
     setIsRunning(true);
@@ -322,8 +541,10 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
     scoreSamplesRef.current = [];
     issueCountsRef.current = {};
     setSavedNotice(false);
+    setRejectedNotice(null);
     setEvaluation({
       repCount: 0,
+      invalidRepCount: 0,
       phase: 'idle',
       formScore: 100,
       angles: {},
@@ -413,13 +634,16 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
           {mode === 'camera' && (
             <button
               type="button"
-              onClick={() =>
-                setFacingMode((f) => (f === 'user' ? 'environment' : 'user'))
-              }
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+              disabled={isSwitchingCamera}
+              onClick={handleToggleCamera}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
             >
-              <FlipHorizontal className="h-3.5 w-3.5" />
-              {facingMode === 'user' ? 'Kamera Depan' : 'Kamera Belakang'}
+              <SwitchCamera className="h-3.5 w-3.5" />
+              {isSwitchingCamera
+                ? 'Mengganti Kamera...'
+                : facingMode === 'user'
+                  ? 'Kamera Depan'
+                  : 'Kamera Belakang'}
             </button>
           )}
           <button
@@ -461,7 +685,7 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
               muted
               controls={mode === 'video' && Boolean(videoUrl)}
               className={`h-full w-full object-contain ${
-                mode === 'camera' && facingMode === 'user' ? '-scale-x-100' : ''
+                mode === 'camera' && isMirrored ? '-scale-x-100' : ''
               }`}
             />
             <canvas
@@ -483,7 +707,7 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
                     </p>
                     <button
                       type="button"
-                      onClick={startCamera}
+                      onClick={() => startCamera()}
                       className="mt-4 inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-emerald-400"
                     >
                       <Play className="h-4 w-4" />
@@ -542,7 +766,7 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
               <div className="pointer-events-none absolute top-3 right-3 flex items-center gap-2">
                 <div className="rounded-xl border border-white/10 bg-slate-950/80 px-3 py-1.5 text-right backdrop-blur">
                   <p className="text-[10px] uppercase tracking-wider text-slate-400">
-                    {exercise.isIsometric ? 'Hold (Detik)' : 'Repetisi'}
+                    {exercise.isIsometric ? 'Hold (Detik)' : 'Repetisi Sah'}
                   </p>
                   <p className="text-xl font-black text-white leading-none">
                     {exercise.isIsometric
@@ -550,6 +774,16 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
                       : evaluation.repCount}
                   </p>
                 </div>
+                {!exercise.isIsometric && (evaluation.invalidRepCount ?? 0) > 0 && (
+                  <div className="rounded-xl border border-rose-500/30 bg-slate-950/80 px-3 py-1.5 text-right backdrop-blur">
+                    <p className="text-[10px] uppercase tracking-wider text-rose-300">
+                      Tidak Sah
+                    </p>
+                    <p className="text-xl font-black text-rose-400 leading-none">
+                      {evaluation.invalidRepCount}
+                    </p>
+                  </div>
+                )}
                 <div className="rounded-xl border border-white/10 bg-slate-950/80 px-3 py-1.5 text-right backdrop-blur">
                   <p className="text-[10px] uppercase tracking-wider text-slate-400">Form Score</p>
                   <p className={`text-xl font-black leading-none ${scoreColor}`}>
@@ -558,7 +792,28 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
                 </div>
               </div>
             )}
+
+            {/* Rejected Rep Banner */}
+            {isRunning && rejectedNotice && (
+              <div className="pointer-events-none absolute bottom-3 left-3 right-3 flex items-center gap-2 rounded-xl border border-rose-500/50 bg-rose-950/90 px-3.5 py-2 text-xs font-medium text-rose-100 backdrop-blur">
+                <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                <span>
+                  <strong>Repetisi tidak dihitung:</strong> {rejectedNotice}
+                </span>
+              </div>
+            )}
           </div>
+
+          {mode === 'camera' && isInsecureOrigin && !errorMsg && (
+            <div className="flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+              <span>
+                Akses kamera diblokir browser karena halaman dibuka lewat HTTP menggunakan IP address.
+                Jalankan <code className="rounded bg-slate-900 px-1.5 py-0.5 text-amber-100">npm run dev:https</code> lalu
+                buka dengan <strong>https://</strong>, akses via <strong>localhost</strong>, atau gunakan tab <strong>Upload Video</strong>.
+              </span>
+            </div>
+          )}
 
           {errorMsg && (
             <div className="flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
@@ -582,7 +837,7 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
               ) : mode === 'camera' ? (
                 <button
                   type="button"
-                  onClick={startCamera}
+                  onClick={() => startCamera()}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
                 >
                   <Play className="h-3.5 w-3.5" />
