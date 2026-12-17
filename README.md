@@ -54,12 +54,48 @@ npm run build
 
 ### Build for Mobile (Android / iOS via Capacitor)
 
+Native platform folders (`android/` and `ios/`) are excluded in `.gitignore` so each developer can generate and customize them locally.
+
+**Android (Android Studio, Android SDK, & JDK 17+ required):**
+
 ```bash
+# Install the matching Capacitor Android package (v7)
+npm install @capacitor/android@^7.0.0
+
+# Build web assets & generate the native Android project
 npm run build
-npx cap add android   # or: npx cap add ios
-npx cap sync
-npx cap open android  # opens the native project in Android Studio
+npx cap add android
+npx cap sync android
+
+# Run directly on a connected device/emulator, or open in Android Studio
+npx cap run android
+# or:
+npx cap open android
 ```
+
+To build a debug APK directly from the CLI after `npx cap sync android`:
+
+```bash
+cd android && ./gradlew assembleDebug
+# Output: android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+> **Note:** Ensure `android/app/src/main/AndroidManifest.xml` includes `<uses-permission android:name="android.permission.CAMERA" />` so live camera monitoring works inside the Android WebView.
+
+**iOS (macOS, Xcode, & CocoaPods required):**
+
+```bash
+# Install the matching Capacitor iOS package (v7)
+npm install @capacitor/ios@^7.0.0
+
+# Build web assets & generate the native iOS project
+npm run build
+npx cap add ios
+npx cap sync ios
+npx cap open ios
+```
+
+> **Note:** Add `NSCameraUsageDescription` in `ios/App/App/Info.plist` to enable camera access on iOS.
 
 ## Project Structure
 

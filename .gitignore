@@ -235,13 +235,9 @@ yarn-error.log*
 pnpm-debug.log*
 .env*.local
 
-# Capacitor / Mobile builds
-android/app/build/
-android/.gradle/
-android/local.properties
-ios/App/Pods/
-ios/App/build/
-ios/DerivedData/
+# Capacitor / Generated native platforms (created via `npx cap add android|ios`)
+android/
+ios/
 
 # OS files
 .DS_Store
