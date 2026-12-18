@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
   Camera,
@@ -80,7 +81,10 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
   const [audioEnabled, setAudioEnabled] = useState(true);
   const [showMiniDemo, setShowMiniDemo] = useState(true);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
-  const [savedNotice, setSavedNotice] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   // Target Sesi (wajib) + pilih salah satu: Target Reps atau Target Waktu
   const [targetSetsInput, setTargetSetsInput] = useState<string>('3');
@@ -163,7 +167,7 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
     scoreSamplesRef.current = [];
     issueCountsRef.current = {};
     sessionStartRef.current = Date.now();
-    setSavedNotice(false);
+    setSaveFeedback(null);
     setRejectedNotice(null);
     if (rejectedTimerRef.current) {
       clearTimeout(rejectedTimerRef.current);
@@ -523,7 +527,7 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
   const startCamera = async (requestedFacing?: 'user' | 'environment') => {
     const targetFacing = requestedFacing ?? facingMode;
     stopStream();
-    setSavedNotice(false);
+    setSaveFeedback(null);
     setErrorMsg(null);
     setRejectedNotice(null);
     evaluatorRef.current.reset();
@@ -622,7 +626,7 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
     const url = URL.createObjectURL(file);
     setVideoUrl(url);
     setErrorMsg(null);
-    setSavedNotice(false);
+    setSaveFeedback(null);
     evaluatorRef.current.reset();
     scoreSamplesRef.current = [];
     issueCountsRef.current = {};
@@ -657,7 +661,7 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
     setAccumulatedReps((prev) => prev + evaluation.repCount);
     setAccumulatedSeconds((prev) => prev + setElapsedSeconds);
     setSetElapsedSeconds(0);
-    setSavedNotice(false);
+    setSaveFeedback(null);
     setRejectedNotice(null);
     evaluatorRef.current.reset();
     setEvaluation({
@@ -699,7 +703,7 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
     setAccumulatedReps(0);
     setAccumulatedSeconds(0);
     setSetElapsedSeconds(0);
-    setSavedNotice(false);
+    setSaveFeedback(null);
     setRejectedNotice(null);
     setEvaluation({
       repCount: 0,
@@ -744,7 +748,7 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
           ? 1
           : 0;
 
-    saveWorkoutSession({
+    const result = saveWorkoutSession({
       id: `${exercise.id}-${Date.now()}`,
       exerciseId: exercise.id,
       exerciseName: exercise.name,
@@ -762,7 +766,20 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
       targetGoalValue: activeGoalValue,
       goalAchieved: isAllSetsGoalMet,
     });
-    setSavedNotice(true);
+
+    if (result.ok) {
+      setSaveFeedback({
+        type: 'success',
+        message: 'Tersimpan di Riwayat!',
+      });
+    } else {
+      setSaveFeedback({
+        type: 'error',
+        message:
+          result.error ??
+          'Gagal menyimpan sesi ke penyimpanan lokal. Silakan ekspor riwayat ke JSON.',
+      });
+    }
   };
 
   const scoreColor =
@@ -1129,9 +1146,9 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
             </div>
 
             <div className="flex items-center gap-2">
-              {savedNotice && (
+              {saveFeedback?.type === 'success' && (
                 <span className="text-xs font-medium text-emerald-400">
-                  Tersimpan di Riwayat!
+                  {saveFeedback.message}
                 </span>
               )}
               {isRunning && (
@@ -1156,6 +1173,21 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
               </button>
             </div>
           </div>
+
+          {saveFeedback?.type === 'error' && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                <span>{saveFeedback.message}</span>
+              </div>
+              <Link
+                href="/history"
+                className="shrink-0 rounded-lg border border-rose-400/40 bg-rose-500/20 px-2.5 py-1 font-semibold text-rose-100 hover:bg-rose-500/30"
+              >
+                Buka Riwayat & Ekspor →
+              </Link>
+            </div>
+          )}
         </div>
 
         {/* Right: Target Setup, Real-time Biomechanics Panel & Mini Demo */}

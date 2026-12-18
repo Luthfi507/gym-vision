@@ -1,16 +1,36 @@
 {
   "name": "GymVision — AI Gym Form Monitor",
   "short_name": "GymVision",
-  "description": "Aplikasi monitoring form latihan gym real-time & upload video dengan edukasi otot dan animasi prosedural.",
-  "start_url": "/",
+  "description": "Aplikasi monitoring form latihan gym real-time & upload video dengan edukasi otot dan animasi prosedural 3D/2D.",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#090d16",
   "theme_color": "#10b981",
   "icons": [
     {
-      "src": "/icon.svg",
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "./icon.svg",
       "sizes": "any",
-      "type": "image/svg+xml"
+      "type": "image/svg+xml",
+      "purpose": "any"
     }
   ]
 }
