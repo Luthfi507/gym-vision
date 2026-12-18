@@ -25,7 +25,11 @@ import {
 } from 'lucide-react';
 import { ExerciseDefinition, TargetGoalType } from '@/types/exercise';
 import { formatCameraViewLabel } from '@/data/exercises';
-import { FrameEvaluation, Landmark, POSE_CONNECTIONS } from '@/types/pose';
+import { FrameEvaluation, Landmark } from '@/types/pose';
+import {
+  drawSkeletonOverlay,
+  shouldCommitHudUpdate,
+} from '@/components/monitor/hudThrottle';
 import {
   formatPoseLandmarkerError,
   getPoseLandmarker,
@@ -127,6 +131,9 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
   const issueCountsRef = useRef<Record<string, number>>({});
   const lastVideoTimeRef = useRef<number>(-1);
   const lastDetectTimestampRef = useRef<number>(0);
+  const latestEvaluationRef = useRef<FrameEvaluation>(evaluation);
+  const lastCommittedEvalRef = useRef<FrameEvaluation | null>(null);
+  const lastHudCommitMsRef = useRef<number>(-Infinity);
 
   // Preload bundled local MediaPipe model as soon as the monitor mounts
   useEffect(() => {
@@ -254,52 +261,7 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
       evalResult: FrameEvaluation,
       mirror: boolean
     ) => {
-      ctx.clearRect(0, 0, width, height);
-
-      const errorJoints = new Set<number>();
-      const warningJoints = new Set<number>();
-      for (const issue of evalResult.issues) {
-        for (const j of issue.jointIndices) {
-          if (issue.severity === 'error') errorJoints.add(j);
-          else if (issue.severity === 'warning') warningJoints.add(j);
-        }
-      }
-
-      const toX = (x: number) => (mirror ? (1 - x) * width : x * width);
-      const toY = (y: number) => y * height;
-
-      // Connections
-      ctx.lineWidth = 4;
-      ctx.lineCap = 'round';
-      for (const [aIdx, bIdx] of POSE_CONNECTIONS) {
-        const a = landmarks[aIdx];
-        const b = landmarks[bIdx];
-        if (!a || !b) continue;
-        if ((a.visibility ?? 1) < 0.35 || (b.visibility ?? 1) < 0.35) continue;
-
-        const isErr = errorJoints.has(aIdx) || errorJoints.has(bIdx);
-        const isWarn = warningJoints.has(aIdx) || warningJoints.has(bIdx);
-        ctx.strokeStyle = isErr ? '#f43f5e' : isWarn ? '#f59e0b' : '#10b981';
-
-        ctx.beginPath();
-        ctx.moveTo(toX(a.x), toY(a.y));
-        ctx.lineTo(toX(b.x), toY(b.y));
-        ctx.stroke();
-      }
-
-      // Landmark circles
-      landmarks.forEach((lm, idx) => {
-        if ((lm.visibility ?? 1) < 0.4) return;
-        const isErr = errorJoints.has(idx);
-        const isWarn = warningJoints.has(idx);
-        ctx.fillStyle = isErr ? '#f43f5e' : isWarn ? '#f59e0b' : '#34d399';
-        ctx.strokeStyle = '#0f172a';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(toX(lm.x), toY(lm.y), isErr ? 6.5 : 4.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      });
+      drawSkeletonOverlay(ctx, width, height, landmarks, evalResult, mirror);
     },
     []
   );
@@ -345,8 +307,20 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
               const result = landmarker.detectForVideo(video, nowMs);
               const landmarks = (result.landmarks?.[0] ?? []) as Landmark[];
               const evalResult = evaluatorRef.current.evaluate(landmarks, nowMs);
+              latestEvaluationRef.current = evalResult;
 
-              setEvaluation(evalResult);
+              if (
+                shouldCommitHudUpdate(
+                  lastCommittedEvalRef.current,
+                  evalResult,
+                  nowMs,
+                  lastHudCommitMsRef.current
+                )
+              ) {
+                lastCommittedEvalRef.current = evalResult;
+                lastHudCommitMsRef.current = nowMs;
+                setEvaluation(evalResult);
+              }
 
               if (landmarks.length > 0) {
                 const isPoseReady = !evalResult.issues.some(
