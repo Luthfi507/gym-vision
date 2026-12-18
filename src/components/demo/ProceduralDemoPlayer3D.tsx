@@ -6,6 +6,7 @@ import { ContactShadows, Grid, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import {
   ExerciseDefinition,
+  MuscleGroupId,
   ProceduralJointName,
 } from '@/types/exercise';
 import { MUSCLE_GROUP_MAP } from '@/data/muscles';
@@ -29,45 +30,35 @@ interface ProceduralDemoPlayer3DProps {
   onTick?: (progress: number, phaseLabel: string, contractionPct: number) => void;
 }
 
-const BONE_SPECS: Array<{
+interface LimbSpec {
   a: ProceduralJointName;
   b: ProceduralJointName;
   radius: number;
-}> = [
-  { a: 'neck', b: 'shoulderL', radius: 0.036 },
-  { a: 'neck', b: 'shoulderR', radius: 0.036 },
-  { a: 'shoulderL', b: 'elbowL', radius: 0.044 },
-  { a: 'elbowL', b: 'wristL', radius: 0.034 },
-  { a: 'shoulderR', b: 'elbowR', radius: 0.044 },
-  { a: 'elbowR', b: 'wristR', radius: 0.034 },
-  { a: 'shoulderL', b: 'hipL', radius: 0.056 },
-  { a: 'shoulderR', b: 'hipR', radius: 0.056 },
-  { a: 'shoulderL', b: 'shoulderR', radius: 0.046 },
-  { a: 'hipL', b: 'hipR', radius: 0.05 },
-  { a: 'hipL', b: 'kneeL', radius: 0.06 },
-  { a: 'kneeL', b: 'ankleL', radius: 0.044 },
-  { a: 'hipR', b: 'kneeR', radius: 0.06 },
-  { a: 'kneeR', b: 'ankleR', radius: 0.044 },
-  { a: 'neck', b: 'head', radius: 0.032 },
-];
+  muscleGroup: MuscleGroupId | 'base';
+}
 
-const JOINT_SPHERES: ProceduralJointName[] = [
-  'neck',
-  'shoulderL',
-  'shoulderR',
-  'elbowL',
-  'elbowR',
-  'wristL',
-  'wristR',
-  'hipL',
-  'hipR',
-  'kneeL',
-  'kneeR',
-  'ankleL',
-  'ankleR',
+const LIMB_SPECS: LimbSpec[] = [
+  { a: 'shoulderL', b: 'elbowL', radius: 0.052, muscleGroup: 'arms' },
+  { a: 'elbowL', b: 'wristL', radius: 0.039, muscleGroup: 'arms' },
+  { a: 'shoulderR', b: 'elbowR', radius: 0.052, muscleGroup: 'arms' },
+  { a: 'elbowR', b: 'wristR', radius: 0.039, muscleGroup: 'arms' },
+  { a: 'hipL', b: 'kneeL', radius: 0.074, muscleGroup: 'legs' },
+  { a: 'kneeL', b: 'ankleL', radius: 0.051, muscleGroup: 'legs' },
+  { a: 'hipR', b: 'kneeR', radius: 0.074, muscleGroup: 'legs' },
+  { a: 'kneeR', b: 'ankleR', radius: 0.051, muscleGroup: 'legs' },
+  { a: 'neck', b: 'head', radius: 0.048, muscleGroup: 'base' },
 ];
 
 const UP_VEC = new THREE.Vector3(0, 1, 0);
+const BASE_MUSCLE_COLOR = new THREE.Color('#94a3b8');
+const BASE_STRUCT_COLOR = new THREE.Color('#cbd5e1');
+const ZERO_COLOR = new THREE.Color('#000000');
+
+const SUPINE_EXERCISES = new Set([
+  'dumbbell-bench-press',
+  'lying-leg-raise',
+  'crunch',
+]);
 
 function getPresetCameraPos(
   viewBox: 'side' | 'front',
@@ -79,7 +70,6 @@ function getPresetCameraPos(
   if (preset === 'front') {
     return viewBox === 'front' ? [0, 1.05, 2.85] : [-2.85, 1.05, 0];
   }
-  // Isometric 3/4 view
   return viewBox === 'side' ? [-1.55, 1.45, 2.45] : [1.55, 1.45, 2.45];
 }
 
@@ -142,31 +132,78 @@ function KinematicAvatar3D({
   accentHex: string;
   onTick?: (progress: number, phaseLabel: string, contractionPct: number) => void;
 }) {
-  const boneRefs = useRef<Array<THREE.Mesh | null>>([]);
-  const jointRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const limbRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const shoulderCapLRef = useRef<THREE.Mesh | null>(null);
+  const shoulderCapRRef = useRef<THREE.Mesh | null>(null);
   const headRef = useRef<THREE.Mesh | null>(null);
-  const torsoRef = useRef<THREE.Mesh | null>(null);
+  const footLRef = useRef<THREE.Mesh | null>(null);
+  const footRRef = useRef<THREE.Mesh | null>(null);
+  const torsoGroupRef = useRef<THREE.Group | null>(null);
   const barbellRef = useRef<THREE.Group | null>(null);
   const dumbbellLRef = useRef<THREE.Group | null>(null);
   const dumbbellRRef = useRef<THREE.Group | null>(null);
   const lastUiSyncRef = useRef<number>(0);
 
-  const activeFlags = useMemo(
+  const sharedMats = useMemo(
+    () => ({
+      chest: new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.42, metalness: 0.14 }),
+      back: new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.42, metalness: 0.14 }),
+      core: new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.42, metalness: 0.14 }),
+      glutes: new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.42, metalness: 0.14 }),
+      shoulders: new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.42, metalness: 0.14 }),
+    }),
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      Object.values(sharedMats).forEach((m) => m.dispose());
+    };
+  }, [sharedMats]);
+
+  const activeLimbFlags = useMemo(
     () =>
-      BONE_SPECS.map((s) =>
-        isSegmentActive(exercise.proceduralAnimation.activeSegments, s.a, s.b)
+      LIMB_SPECS.map(
+        (s) =>
+          s.muscleGroup === exercise.muscleGroupId ||
+          isSegmentActive(exercise.proceduralAnimation.activeSegments, s.a, s.b)
       ),
-    [exercise.proceduralAnimation.activeSegments]
+    [exercise.muscleGroupId, exercise.proceduralAnimation.activeSegments]
   );
 
   const accentColor = useMemo(() => new THREE.Color(accentHex), [accentHex]);
   const dirVec = useMemo(() => new THREE.Vector3(), []);
   const quat = useMemo(() => new THREE.Quaternion(), []);
+  const basisX = useMemo(() => new THREE.Vector3(), []);
+  const basisY = useMemo(() => new THREE.Vector3(), []);
+  const basisZ = useMemo(() => new THREE.Vector3(), []);
+  const basisMat = useMemo(() => new THREE.Matrix4(), []);
+
+  const updateGroupMaterial = (
+    mat: THREE.MeshStandardMaterial | null,
+    isActive: boolean,
+    contraction: number
+  ) => {
+    if (!mat) return;
+    if (isActive && showMuscleGlow) {
+      mat.color.copy(accentColor);
+      mat.emissive.copy(accentColor);
+      mat.emissiveIntensity = 0.32 + contraction * 0.58;
+      mat.roughness = 0.3;
+    } else {
+      mat.color.copy(BASE_MUSCLE_COLOR);
+      mat.emissive.copy(ZERO_COLOR);
+      mat.emissiveIntensity = 0;
+      mat.roughness = 0.42;
+    }
+  };
 
   const applyPose = (pose: Pose3D) => {
-    // Update limb capsules
-    BONE_SPECS.forEach((spec, idx) => {
-      const mesh = boneRefs.current[idx];
+    const mg = exercise.muscleGroupId;
+
+    // 1. Update sculpted volumetric capsule limbs
+    LIMB_SPECS.forEach((spec, idx) => {
+      const mesh = limbRefs.current[idx];
       if (!mesh) return;
       const a = pose.joints[spec.a];
       const b = pose.joints[spec.b];
@@ -175,56 +212,104 @@ function KinematicAvatar3D({
       dirVec.set(dir[0], dir[1], dir[2]);
       quat.setFromUnitVectors(UP_VEC, dirVec);
       mesh.quaternion.copy(quat);
-      mesh.scale.set(1, Math.max(0.05, length), 1);
+      // Capsule has total base height = 1.0 (0.6 body + 2*0.2 caps); scale Y to match joint span
+      mesh.scale.set(1, Math.max(0.12, length), 1);
 
-      // Update active muscle glow intensity
       const mat = mesh.material as THREE.MeshStandardMaterial;
-      if (activeFlags[idx] && showMuscleGlow) {
-        mat.color.copy(accentColor);
-        mat.emissive.copy(accentColor);
-        mat.emissiveIntensity = 0.25 + pose.contractionLevel * 0.75;
-      } else {
-        mat.color.set('#cbd5e1');
-        mat.emissive.set('#000000');
+      if (spec.muscleGroup === 'base') {
+        mat.color.copy(BASE_STRUCT_COLOR);
+        mat.emissive.copy(ZERO_COLOR);
         mat.emissiveIntensity = 0;
+      } else {
+        updateGroupMaterial(mat, activeLimbFlags[idx], pose.contractionLevel);
       }
     });
 
-    // Update joint spheres
-    JOINT_SPHERES.forEach((name, idx) => {
-      const mesh = jointRefs.current[idx];
-      if (!mesh) return;
-      const pt = pose.joints[name];
-      mesh.position.set(pt.x, pt.y, pt.z);
-    });
+    // 2. Update sculpted Deltoid shoulder caps
+    if (shoulderCapLRef.current) {
+      const sL = pose.joints.shoulderL;
+      shoulderCapLRef.current.position.set(sL.x, sL.y, sL.z);
+    }
+    if (shoulderCapRRef.current) {
+      const sR = pose.joints.shoulderR;
+      shoulderCapRRef.current.position.set(sR.x, sR.y, sR.z);
+    }
+    updateGroupMaterial(
+      sharedMats.shoulders,
+      mg === 'shoulders',
+      pose.contractionLevel
+    );
 
-    // Update head
+    // 3. Update sculpted anatomical torso group (Chest, Back/Lats, Core/Abs, Pelvis/Glutes)
+    if (torsoGroupRef.current) {
+      const sL = pose.joints.shoulderL;
+      const sR = pose.joints.shoulderR;
+      const hL = pose.joints.hipL;
+      const hR = pose.joints.hipR;
+
+      const sMid: Vec3 = {
+        x: (sL.x + sR.x) / 2,
+        y: (sL.y + sR.y) / 2,
+        z: (sL.z + sR.z) / 2,
+      };
+      const hMid: Vec3 = {
+        x: (hL.x + hR.x) / 2,
+        y: (hL.y + hR.y) / 2,
+        z: (hL.z + hR.z) / 2,
+      };
+
+      const { mid, length, dir } = segmentMetrics3D(hMid, sMid);
+      torsoGroupRef.current.position.set(mid[0], mid[1], mid[2]);
+
+      // Build orthonormal anatomical torso frame:
+      // Y = spine up (hipMid -> shoulderMid), Z = chest forward
+      basisY.set(dir[0], dir[1], dir[2]).normalize();
+      const flipSideForward =
+        exercise.proceduralAnimation.viewBox === 'side' &&
+        !SUPINE_EXERCISES.has(exercise.id);
+
+      if (flipSideForward) {
+        basisX.set(sL.x - sR.x, sL.y - sR.y, sL.z - sR.z);
+      } else {
+        basisX.set(sR.x - sL.x, sR.y - sL.y, sR.z - sL.z);
+      }
+      if (basisX.lengthSq() < 1e-5) {
+        basisX.set(1, 0, 0);
+      } else {
+        basisX.normalize();
+      }
+      // Forward (+Z) = X × Y
+      basisZ.crossVectors(basisX, basisY).normalize();
+      // Re-orthogonalize X = Y × Z
+      basisX.crossVectors(basisY, basisZ).normalize();
+
+      basisMat.makeBasis(basisX, basisY, basisZ);
+      torsoGroupRef.current.quaternion.setFromRotationMatrix(basisMat);
+
+      const torsoScaleY = Math.max(0.55, length / 0.5);
+      torsoGroupRef.current.scale.set(1, torsoScaleY, 1);
+    }
+
+    updateGroupMaterial(sharedMats.chest, mg === 'chest', pose.contractionLevel);
+    updateGroupMaterial(sharedMats.back, mg === 'back', pose.contractionLevel);
+    updateGroupMaterial(sharedMats.core, mg === 'core', pose.contractionLevel);
+    updateGroupMaterial(sharedMats.glutes, mg === 'legs', pose.contractionLevel);
+
+    // 4. Update head & feet
     if (headRef.current) {
       const h = pose.joints.head;
       headRef.current.position.set(h.x, h.y, h.z);
     }
-
-    // Update torso core volume between shoulders and hips
-    if (torsoRef.current) {
-      const sMid: Vec3 = {
-        x: (pose.joints.shoulderL.x + pose.joints.shoulderR.x) / 2,
-        y: (pose.joints.shoulderL.y + pose.joints.shoulderR.y) / 2,
-        z: (pose.joints.shoulderL.z + pose.joints.shoulderR.z) / 2,
-      };
-      const hMid: Vec3 = {
-        x: (pose.joints.hipL.x + pose.joints.hipR.x) / 2,
-        y: (pose.joints.hipL.y + pose.joints.hipR.y) / 2,
-        z: (pose.joints.hipL.z + pose.joints.hipR.z) / 2,
-      };
-      const { mid, length, dir } = segmentMetrics3D(hMid, sMid);
-      torsoRef.current.position.set(mid[0], mid[1], mid[2]);
-      dirVec.set(dir[0], dir[1], dir[2]);
-      quat.setFromUnitVectors(UP_VEC, dirVec);
-      torsoRef.current.quaternion.copy(quat);
-      torsoRef.current.scale.set(1, Math.max(0.1, length * 0.85), 1);
+    if (footLRef.current) {
+      const aL = pose.joints.ankleL;
+      footLRef.current.position.set(aL.x, Math.max(0.03, aL.y - 0.02), aL.z);
+    }
+    if (footRRef.current) {
+      const aR = pose.joints.ankleR;
+      footRRef.current.position.set(aR.x, Math.max(0.03, aR.y - 0.02), aR.z);
     }
 
-    // Update 3D Barbell prop
+    // 5. Update 3D Barbell & Dumbbell props
     if (barbellRef.current) {
       const wL = pose.joints.wristL;
       const wR = pose.joints.wristR;
@@ -240,7 +325,6 @@ function KinematicAvatar3D({
       );
     }
 
-    // Update 3D Dumbbell props
     if (dumbbellLRef.current) {
       const wL = pose.joints.wristL;
       dumbbellLRef.current.position.set(wL.x, wL.y, wL.z);
@@ -263,7 +347,6 @@ function KinematicAvatar3D({
     );
     applyPose(pose);
 
-    // Throttle React HUD sync to ~20fps so Three.js runs at 60fps without React overhead
     const now = state.clock.elapsedTime;
     if (onTick && now - lastUiSyncRef.current > 0.05) {
       lastUiSyncRef.current = now;
@@ -279,56 +362,152 @@ function KinematicAvatar3D({
 
   return (
     <group>
-      {/* Articulated 3D Limbs */}
-      {BONE_SPECS.map((spec, idx) => (
+      {/* Sculpted Volumetric Capsule Limbs (Arms, Forearms, Thighs, Calves, Neck) */}
+      {LIMB_SPECS.map((spec, idx) => (
         <mesh
           key={`${spec.a}-${spec.b}`}
           ref={(el) => {
-            boneRefs.current[idx] = el;
+            limbRefs.current[idx] = el;
           }}
           castShadow
         >
-          <cylinderGeometry args={[spec.radius * 0.9, spec.radius, 1, 14]} />
-          <meshStandardMaterial color="#cbd5e1" roughness={0.38} metalness={0.22} />
+          <capsuleGeometry args={[spec.radius, 0.72, 10, 16]} />
+          <meshStandardMaterial color="#94a3b8" roughness={0.42} metalness={0.14} />
         </mesh>
       ))}
 
-      {/* Sculpted Torso Core */}
-      <mesh ref={torsoRef} castShadow>
-        <cylinderGeometry args={[0.125, 0.105, 1, 16]} />
-        <meshStandardMaterial
-          color="#334155"
-          roughness={0.5}
-          metalness={0.2}
-          transparent
-          opacity={0.78}
-        />
+      {/* Sculpted Deltoid Shoulder Caps (matching MuscleBodyMap3D) */}
+      <mesh
+        ref={shoulderCapLRef}
+        scale={[1.05, 1.12, 1.0]}
+        material={sharedMats.shoulders}
+        castShadow
+      >
+        <sphereGeometry args={[0.076, 18, 18]} />
+      </mesh>
+      <mesh
+        ref={shoulderCapRRef}
+        scale={[1.05, 1.12, 1.0]}
+        material={sharedMats.shoulders}
+        castShadow
+      >
+        <sphereGeometry args={[0.076, 18, 18]} />
       </mesh>
 
-      {/* Joint Spheres */}
-      {JOINT_SPHERES.map((name, idx) => (
+      {/* Sculpted Anatomical Torso Rig (matches MuscleBodyMap3D visual style) */}
+      <group ref={torsoGroupRef}>
+        {/* Inner Torso Core Frame */}
+        <mesh position={[0, 0.02, 0]} castShadow>
+          <boxGeometry args={[0.28, 0.42, 0.15]} />
+          <meshStandardMaterial color="#64748b" roughness={0.55} metalness={0.15} />
+        </mesh>
+        {/* Pelvis */}
+        <mesh position={[0, -0.23, 0]} castShadow>
+          <boxGeometry args={[0.28, 0.13, 0.16]} />
+          <meshStandardMaterial color="#cbd5e1" roughness={0.42} metalness={0.18} />
+        </mesh>
+
+        {/* CHEST (Pectoralis Major L/R) */}
         <mesh
-          key={name}
-          ref={(el) => {
-            jointRefs.current[idx] = el;
-          }}
+          position={[-0.08, 0.14, 0.088]}
+          scale={[1.05, 0.78, 0.52]}
+          material={sharedMats.chest}
           castShadow
         >
-          <sphereGeometry args={[0.045, 14, 14]} />
-          <meshStandardMaterial
-            color="#0f172a"
-            emissive={accentHex}
-            emissiveIntensity={0.35}
-            roughness={0.3}
-            metalness={0.5}
-          />
+          <sphereGeometry args={[0.088, 16, 16]} />
         </mesh>
-      ))}
+        <mesh
+          position={[0.08, 0.14, 0.088]}
+          scale={[1.05, 0.78, 0.52]}
+          material={sharedMats.chest}
+          castShadow
+        >
+          <sphereGeometry args={[0.088, 16, 16]} />
+        </mesh>
 
-      {/* Head */}
+        {/* BACK (Traps + V-taper Lats L/R) */}
+        <mesh
+          position={[0, 0.24, -0.05]}
+          scale={[1.45, 0.65, 0.6]}
+          material={sharedMats.back}
+          castShadow
+        >
+          <sphereGeometry args={[0.085, 16, 16]} />
+        </mesh>
+        <mesh
+          position={[-0.1, 0.06, -0.078]}
+          rotation={[0, 0, -0.18]}
+          scale={[0.82, 1.45, 0.52]}
+          material={sharedMats.back}
+          castShadow
+        >
+          <sphereGeometry args={[0.088, 16, 16]} />
+        </mesh>
+        <mesh
+          position={[0.1, 0.06, -0.078]}
+          rotation={[0, 0, 0.18]}
+          scale={[0.82, 1.45, 0.52]}
+          material={sharedMats.back}
+          castShadow
+        >
+          <sphereGeometry args={[0.088, 16, 16]} />
+        </mesh>
+
+        {/* CORE (Sculpted Abs) */}
+        {[0.0, -0.085, -0.165].map((y) => (
+          <React.Fragment key={y}>
+            <mesh
+              position={[-0.044, y, 0.085]}
+              scale={[0.88, 0.7, 0.45]}
+              material={sharedMats.core}
+              castShadow
+            >
+              <sphereGeometry args={[0.044, 12, 12]} />
+            </mesh>
+            <mesh
+              position={[0.044, y, 0.085]}
+              scale={[0.88, 0.7, 0.45]}
+              material={sharedMats.core}
+              castShadow
+            >
+              <sphereGeometry args={[0.044, 12, 12]} />
+            </mesh>
+          </React.Fragment>
+        ))}
+
+        {/* GLUTES */}
+        <mesh
+          position={[-0.08, -0.24, -0.075]}
+          scale={[0.95, 1.0, 0.8]}
+          material={sharedMats.glutes}
+          castShadow
+        >
+          <sphereGeometry args={[0.08, 14, 14]} />
+        </mesh>
+        <mesh
+          position={[0.08, -0.24, -0.075]}
+          scale={[0.95, 1.0, 0.8]}
+          material={sharedMats.glutes}
+          castShadow
+        >
+          <sphereGeometry args={[0.08, 14, 14]} />
+        </mesh>
+      </group>
+
+      {/* Head (matching MuscleBodyMap3D high-contrast slate) */}
       <mesh ref={headRef} castShadow>
-        <sphereGeometry args={[0.115, 22, 22]} />
-        <meshStandardMaterial color="#e2e8f0" roughness={0.35} metalness={0.18} />
+        <sphereGeometry args={[0.112, 22, 22]} />
+        <meshStandardMaterial color="#cbd5e1" roughness={0.42} metalness={0.18} />
+      </mesh>
+
+      {/* Feet */}
+      <mesh ref={footLRef} castShadow>
+        <boxGeometry args={[0.08, 0.048, 0.16]} />
+        <meshStandardMaterial color="#cbd5e1" roughness={0.45} metalness={0.18} />
+      </mesh>
+      <mesh ref={footRRef} castShadow>
+        <boxGeometry args={[0.08, 0.048, 0.16]} />
+        <meshStandardMaterial color="#cbd5e1" roughness={0.45} metalness={0.18} />
       </mesh>
 
       {/* Dynamic 3D Props */}
@@ -336,15 +515,15 @@ function KinematicAvatar3D({
         <group ref={barbellRef}>
           <mesh castShadow>
             <cylinderGeometry args={[0.016, 0.016, 1.35, 12]} />
-            <meshStandardMaterial color="#94a3b8" metalness={0.8} roughness={0.2} />
+            <meshStandardMaterial color="#e2e8f0" metalness={0.75} roughness={0.2} />
           </mesh>
           <mesh position={[0, 0.56, 0]} castShadow>
             <cylinderGeometry args={[0.14, 0.14, 0.045, 20]} />
-            <meshStandardMaterial color="#1e293b" metalness={0.4} roughness={0.5} />
+            <meshStandardMaterial color="#475569" metalness={0.35} roughness={0.45} />
           </mesh>
           <mesh position={[0, -0.56, 0]} castShadow>
             <cylinderGeometry args={[0.14, 0.14, 0.045, 20]} />
-            <meshStandardMaterial color="#1e293b" metalness={0.4} roughness={0.5} />
+            <meshStandardMaterial color="#475569" metalness={0.35} roughness={0.45} />
           </mesh>
         </group>
       )}
@@ -354,29 +533,29 @@ function KinematicAvatar3D({
           <group ref={dumbbellLRef}>
             <mesh rotation={[0, 0, Math.PI / 2]} castShadow>
               <cylinderGeometry args={[0.016, 0.016, 0.24, 10]} />
-              <meshStandardMaterial color="#94a3b8" metalness={0.8} roughness={0.25} />
+              <meshStandardMaterial color="#e2e8f0" metalness={0.75} roughness={0.2} />
             </mesh>
             <mesh position={[-0.1, 0, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
               <cylinderGeometry args={[0.055, 0.055, 0.045, 16]} />
-              <meshStandardMaterial color="#0f172a" metalness={0.4} roughness={0.5} />
+              <meshStandardMaterial color="#475569" metalness={0.35} roughness={0.45} />
             </mesh>
             <mesh position={[0.1, 0, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
               <cylinderGeometry args={[0.055, 0.055, 0.045, 16]} />
-              <meshStandardMaterial color="#0f172a" metalness={0.4} roughness={0.5} />
+              <meshStandardMaterial color="#475569" metalness={0.35} roughness={0.45} />
             </mesh>
           </group>
           <group ref={dumbbellRRef}>
             <mesh rotation={[0, 0, Math.PI / 2]} castShadow>
               <cylinderGeometry args={[0.016, 0.016, 0.24, 10]} />
-              <meshStandardMaterial color="#94a3b8" metalness={0.8} roughness={0.25} />
+              <meshStandardMaterial color="#e2e8f0" metalness={0.75} roughness={0.2} />
             </mesh>
             <mesh position={[-0.1, 0, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
               <cylinderGeometry args={[0.055, 0.055, 0.045, 16]} />
-              <meshStandardMaterial color="#0f172a" metalness={0.4} roughness={0.5} />
+              <meshStandardMaterial color="#475569" metalness={0.35} roughness={0.45} />
             </mesh>
             <mesh position={[0.1, 0, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
               <cylinderGeometry args={[0.055, 0.055, 0.045, 16]} />
-              <meshStandardMaterial color="#0f172a" metalness={0.4} roughness={0.5} />
+              <meshStandardMaterial color="#475569" metalness={0.35} roughness={0.45} />
             </mesh>
           </group>
         </>
@@ -385,38 +564,34 @@ function KinematicAvatar3D({
       {/* Static 3D Gym Props */}
       {prop === 'bench' && (
         <group position={[-0.18, 0.44, 0]}>
-          {/* Padded top */}
           <mesh castShadow receiveShadow>
             <boxGeometry args={[1.15, 0.09, 0.38]} />
-            <meshStandardMaterial color="#1e293b" roughness={0.65} metalness={0.15} />
+            <meshStandardMaterial color="#334155" roughness={0.6} metalness={0.15} />
           </mesh>
-          {/* Steel legs */}
           <mesh position={[-0.42, -0.22, 0]} castShadow>
             <boxGeometry args={[0.07, 0.44, 0.3]} />
-            <meshStandardMaterial color="#475569" metalness={0.7} roughness={0.3} />
+            <meshStandardMaterial color="#94a3b8" metalness={0.6} roughness={0.3} />
           </mesh>
           <mesh position={[0.42, -0.22, 0]} castShadow>
             <boxGeometry args={[0.07, 0.44, 0.3]} />
-            <meshStandardMaterial color="#475569" metalness={0.7} roughness={0.3} />
+            <meshStandardMaterial color="#94a3b8" metalness={0.6} roughness={0.3} />
           </mesh>
         </group>
       )}
 
       {prop === 'pullup-bar' && (
         <group>
-          {/* Overhead crossbar */}
           <mesh position={[0, 1.62, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
             <cylinderGeometry args={[0.022, 0.022, 1.4, 16]} />
-            <meshStandardMaterial color="#94a3b8" metalness={0.8} roughness={0.2} />
+            <meshStandardMaterial color="#e2e8f0" metalness={0.75} roughness={0.2} />
           </mesh>
-          {/* Side uprights */}
           <mesh position={[-0.7, 0.81, 0]} castShadow>
             <cylinderGeometry args={[0.028, 0.028, 1.64, 12]} />
-            <meshStandardMaterial color="#334155" metalness={0.6} roughness={0.35} />
+            <meshStandardMaterial color="#64748b" metalness={0.55} roughness={0.35} />
           </mesh>
           <mesh position={[0.7, 0.81, 0]} castShadow>
             <cylinderGeometry args={[0.028, 0.028, 1.64, 12]} />
-            <meshStandardMaterial color="#334155" metalness={0.6} roughness={0.35} />
+            <meshStandardMaterial color="#64748b" metalness={0.55} roughness={0.35} />
           </mesh>
         </group>
       )}
@@ -442,24 +617,26 @@ export function ProceduralDemoPlayer3D({
 
   return (
     <div
-      className={`relative w-full bg-gradient-to-b from-[#0b1220] to-[#060911] ${
+      className={`relative w-full bg-gradient-to-b from-[#1e293b] via-[#172133] to-[#0f172a] ${
         compact ? 'h-[220px]' : 'h-[340px]'
       }`}
     >
       <Canvas shadows dpr={[1, 2]} camera={{ position: initialCam, fov: 40 }}>
-        <ambientLight intensity={0.65} />
-        <directionalLight position={[4, 6, 4]} intensity={1.35} castShadow />
-        <directionalLight position={[-4, 4, -4]} intensity={0.65} color="#93c5fd" />
+        <color attach="background" args={['#182235']} />
+        <hemisphereLight args={['#f1f5f9', '#334155', 1.15]} />
+        <directionalLight position={[4, 6, 4]} intensity={1.75} castShadow />
+        <directionalLight position={[-4, 4, -4]} intensity={1.15} color="#bfdbfe" />
+        <pointLight position={[0, 2.2, 2]} intensity={0.6} color={muscle.accentHex} />
 
         <Grid
           position={[0, 0, 0]}
           args={[8, 8]}
           cellSize={0.35}
           cellThickness={0.6}
-          cellColor="#1e293b"
+          cellColor="#334155"
           sectionSize={1.4}
           sectionThickness={1}
-          sectionColor="#334155"
+          sectionColor="#475569"
           fadeDistance={6}
           infiniteGrid
         />
@@ -476,7 +653,7 @@ export function ProceduralDemoPlayer3D({
 
         <ContactShadows
           position={[0, 0.005, 0]}
-          opacity={0.5}
+          opacity={0.55}
           scale={4}
           blur={2.2}
           far={2.5}

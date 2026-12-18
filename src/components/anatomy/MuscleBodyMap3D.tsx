@@ -54,11 +54,11 @@ function useMuscleMatProps({ id, selected, hovered }: MuscleMaterialProps) {
   const isHovered = hovered === id;
 
   return {
-    color: isSelected ? muscle.accentHex : isHovered ? '#64748b' : '#293548',
+    color: isSelected ? muscle.accentHex : isHovered ? '#e2e8f0' : '#94a3b8',
     emissive: isSelected || isHovered ? muscle.accentHex : '#000000',
-    emissiveIntensity: isSelected ? 0.55 : isHovered ? 0.25 : 0,
-    roughness: isSelected ? 0.32 : 0.55,
-    metalness: 0.18,
+    emissiveIntensity: isSelected ? 0.55 : isHovered ? 0.22 : 0,
+    roughness: isSelected ? 0.3 : 0.42,
+    metalness: 0.14,
   };
 }
 
@@ -112,7 +112,7 @@ function SculptedAnatomyFigure({
   const coreMat = useMuscleMatProps({ id: 'core', selected, hovered });
   const legsMat = useMuscleMatProps({ id: 'legs', selected, hovered });
 
-  const baseMat = { color: '#1e293b', roughness: 0.6, metalness: 0.25 };
+  const baseMat = { color: '#cbd5e1', roughness: 0.42, metalness: 0.18 };
 
   return (
     <group ref={rootRef} position={[0, 0, 0]}>
@@ -129,7 +129,7 @@ function SculptedAnatomyFigure({
       {/* Inner Torso Core Frame */}
       <mesh position={[0, 1.24, 0]} castShadow>
         <boxGeometry args={[0.3, 0.44, 0.16]} />
-        <meshStandardMaterial color="#131c2e" roughness={0.7} metalness={0.2} />
+        <meshStandardMaterial color="#64748b" roughness={0.55} metalness={0.15} />
       </mesh>
       {/* Pelvis */}
       <mesh position={[0, 0.94, 0]} castShadow>
@@ -277,8 +277,8 @@ function SculptedAnatomyFigure({
 
       {/* Floating tooltip for hovered muscle */}
       {hovered && (
-        <Html position={[0, 1.92, 0]} center distanceFactor={5}>
-          <div className="pointer-events-none whitespace-nowrap rounded-lg border border-white/15 bg-slate-950/90 px-2.5 py-1 text-xs font-semibold text-white shadow-lg backdrop-blur">
+        <Html position={[0, 1.88, 0]} center>
+          <div className="pointer-events-none whitespace-nowrap rounded-md border border-white/15 bg-slate-950/90 px-2 py-0.5 text-[10px] font-medium tracking-wide text-slate-100 shadow-md backdrop-blur">
             {MUSCLE_GROUP_MAP[hovered].name} ({MUSCLE_GROUP_MAP[hovered].indonesianName.split(' ')[0]})
           </div>
         </Html>
@@ -295,25 +295,26 @@ export function MuscleBodyMap3D({
   const accent = MUSCLE_GROUP_MAP[selected].accentHex;
 
   return (
-    <div className="relative h-[370px] w-full overflow-hidden rounded-xl border border-slate-800/80 bg-gradient-to-b from-[#0b1220] to-[#060911]">
+    <div className="relative h-[370px] w-full overflow-hidden rounded-xl border border-slate-700/80 bg-gradient-to-b from-[#1e293b] via-[#172133] to-[#0f172a]">
       <Canvas
         shadows
         dpr={[1, 2]}
         camera={{ position: CAMERA_POSITIONS[cameraPreset], fov: 38 }}
       >
-        <ambientLight intensity={0.65} />
-        <directionalLight position={[4, 6, 5]} intensity={1.35} castShadow />
-        <directionalLight position={[-4, 4, -4]} intensity={0.75} color="#93c5fd" />
-        <pointLight position={[0, 2.2, 1.5]} intensity={0.7} color={accent} />
+        <color attach="background" args={['#182235']} />
+        <hemisphereLight args={['#f1f5f9', '#334155', 1.15]} />
+        <directionalLight position={[4, 6, 5]} intensity={1.75} castShadow />
+        <directionalLight position={[-4, 4, -4]} intensity={1.15} color="#bfdbfe" />
+        <pointLight position={[0, 2.2, 2]} intensity={0.65} color={accent} />
 
         {/* Glowing gym turntable pedestal */}
         <mesh position={[0, -0.01, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
           <ringGeometry args={[0.42, 0.56, 48]} />
-          <meshBasicMaterial color={accent} transparent opacity={0.35} />
+          <meshBasicMaterial color={accent} transparent opacity={0.45} />
         </mesh>
         <mesh position={[0, -0.015, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           <circleGeometry args={[0.56, 48]} />
-          <meshStandardMaterial color="#0f172a" roughness={0.8} metalness={0.3} />
+          <meshStandardMaterial color="#273449" roughness={0.7} metalness={0.25} />
         </mesh>
 
         <SculptedAnatomyFigure selected={selected} onSelect={onSelect} />
