@@ -4,9 +4,11 @@
 
 ## Key Features
 
-- **Interactive 3D & 2D Muscle Anatomy Map**: Rotate and zoom a sculpted 360° Three.js humanoid mannequin (with a 2D SVG fallback toggle) covering **6 primary muscle groups** (Chest, Back, Shoulders, Arms, Legs, Core) with detailed anatomy breakdowns, biomechanical functions, sub-muscle roles, and injury prevention tips.
+- **Interactive 3D & 2D Muscle Anatomy Map**: Rotate and zoom a 360° primitive-geometry Three.js humanoid mannequin (with a 2D SVG toggle) covering **6 primary muscle groups** (Chest, Back, Shoulders, Arms, Legs, Core) with detailed anatomy breakdowns, biomechanical functions, sub-muscle roles, and injury prevention tips.
 - **18 Guided Gym Exercises**: 3 exercises per muscle group with step-by-step execution cues, breathing guidance, target joint angles, and common mistakes with fixes.
-- **3D & 2D Procedural Exercise Animator ("Video" Player)**: Self-contained Three.js articulated 3D mannequin with 3D gym props (bench, barbell, dumbbells, pull-up rig), 360° camera orbit & presets (`3D`, `Side`, `Front`), Play/Pause, timeline scrubber, speed control (`0.5x`, `1.0x`, `1.5x`), dynamic active-muscle glow, and a 2D angle-arc view toggle (no external video hosting required).
+- **3D & 2D Exercise Demo Player**:
+  - **Squat (Phase 1 VRM Prototype)**: Supports a real **VRM humanoid model + `.vrma` motion clip** (`@pixiv/three-vrm` & `@pixiv/three-vrm-animation`, lazy-loaded only when opened) when `public/models/character.vrm` and `public/models/squat.vrma` are provided, with automatic fallback to the procedural 3D mannequin if assets are not yet present. See [`public/models/README.md`](./public/models/README.md) and [`docs/3d-assets.md`](./docs/3d-assets.md).
+  - **All other 17 exercises**: Rendered with a lightweight procedural 3D primitive mannequin (capsules/spheres/boxes + basic gym props) with 360° camera orbit & presets (`3D`, `Side`, `Front`), Play/Pause, timeline scrubber, speed control (`0.5x`, `1.0x`, `1.5x`), active-muscle highlight, and a 2D angle-arc view toggle.
 - **AI Form Monitoring (Live Camera & Video Upload)**:
   - 33-landmark MediaPipe pose detection with Exponential Moving Average (EMA) smoothing.
   - Automated rep counting (state machine with hysteresis) and isometric hold timer (Forearm Plank).
@@ -17,7 +19,7 @@
 ## Tech Stack
 
 - **Framework**: Next.js 15 (App Router, Static Export `output: 'export'`) + React 19 + TypeScript
-- **3D Graphics**: Three.js + React Three Fiber (`@react-three/fiber`) + `@react-three/drei`
+- **3D Graphics**: Three.js + React Three Fiber (`@react-three/fiber`) + `@react-three/drei` + `@pixiv/three-vrm` / `@pixiv/three-vrm-animation` (lazy-loaded on demand)
 - **Styling**: Tailwind CSS v4 + Lucide Icons
 - **Vision**: `@mediapipe/tasks-vision` (Pose Landmarker, served from local static assets under `public/mediapipe/` — ~16.5 MB total, cached on-demand by the Service Worker on web and bundled directly in Capacitor builds)
 - **Mobile Packaging**: Capacitor 7 (`@capacitor/core`, `@capacitor/camera`)

@@ -1374,6 +1374,27 @@ export const EXERCISES: ExerciseDefinition[] = [
       visibleParts: 'Bahu, pinggul, lutut, hingga pergelangan kaki',
     },
     targetAnglesSummary: 'Sudut lutut ≤ 95° di bawah (paha sejajar lantai), torso tegak (< 45° lean), tumit menapak.',
+    demo3d: {
+      model: '/models/character.vrm',
+      clip: '/models/squat.vrma',
+      loop: true,
+      cameraPreset: 'side',
+      highlightMeshHints: ['quad', 'glute', 'thigh', 'leg'],
+      targetAngleArcs: [
+        {
+          a: 'leftUpperLeg',
+          b: 'leftLowerLeg',
+          c: 'leftFoot',
+          label: 'Lutut ≤ 95°',
+        },
+        {
+          a: 'chest',
+          b: 'hips',
+          c: 'leftUpperLeg',
+          label: 'Pinggul',
+        },
+      ],
+    },
     education: {
       overview:
         'Gerakan compound paling fundamental untuk melatih kekuatan seluruh tubuh bagian bawah, mobilitas pinggul, dan stabilitas core.',

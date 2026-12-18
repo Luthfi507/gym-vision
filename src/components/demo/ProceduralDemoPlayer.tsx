@@ -17,6 +17,12 @@ import {
   interpolateProceduralPose,
   renderProceduralFrame,
 } from '@/lib/animation/proceduralRenderer';
+import {
+  clampPlaybackSpeed,
+  clampTimelineProgress,
+  mapDemo3DPresetToUiPreset,
+  resolveDemoRendererMode,
+} from '@/lib/animation/vrmConfig';
 import type { DemoCameraPreset } from './ProceduralDemoPlayer3D';
 
 const ProceduralDemoPlayer3D = dynamic(
@@ -26,6 +32,18 @@ const ProceduralDemoPlayer3D = dynamic(
     loading: () => (
       <div className="flex h-[340px] w-full items-center justify-center bg-[#070b14] text-xs text-slate-400">
         Memuat Animasi Prosedural 3D...
+      </div>
+    ),
+  }
+);
+
+const VrmExercisePlayer = dynamic(
+  () => import('./VrmExercisePlayer').then((m) => m.VrmExercisePlayer),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-[340px] w-full items-center justify-center bg-[#1f2937] text-xs text-slate-300">
+        Memuat Player VRM 3D...
       </div>
     ),
   }
@@ -44,7 +62,12 @@ export function ProceduralDemoPlayer({
 }: ProceduralDemoPlayerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [renderMode, setRenderMode] = useState<'3d' | '2d'>('3d');
-  const [cameraPreset, setCameraPreset] = useState<DemoCameraPreset>('iso');
+  const [cameraPreset, setCameraPreset] = useState<DemoCameraPreset>(() =>
+    exercise.demo3d
+      ? mapDemo3DPresetToUiPreset(exercise.demo3d.cameraPreset)
+      : 'iso'
+  );
+  const [vrmFallbackNotice, setVrmFallbackNotice] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(true);
   const [speed, setSpeed] = useState<number>(1);
   const [progress, setProgress] = useState<number>(0);
@@ -62,7 +85,22 @@ export function ProceduralDemoPlayer({
   useEffect(() => {
     progressRef.current = 0;
     setProgress(0);
-  }, [exercise.id]);
+    setVrmFallbackNotice(null);
+    setCameraPreset(
+      exercise.demo3d
+        ? mapDemo3DPresetToUiPreset(exercise.demo3d.cameraPreset)
+        : 'iso'
+    );
+  }, [exercise.id, exercise.demo3d]);
+
+  const activeRenderer = resolveDemoRendererMode(exercise, {
+    renderMode,
+    vrmFailed: Boolean(vrmFallbackNotice),
+  });
+
+  const handleVrmFallback = useCallback((reason: string) => {
+    setVrmFallbackNotice(reason);
+  }, []);
 
   // 2D Canvas animation loop (only runs when 2D mode is selected)
   useEffect(() => {
@@ -127,7 +165,7 @@ export function ProceduralDemoPlayer({
   );
 
   const handleScrub = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = parseFloat(e.target.value);
+    const val = clampTimelineProgress(parseFloat(e.target.value), false);
     progressRef.current = val;
     setProgress(val);
     setIsPlaying(false);
@@ -197,14 +235,28 @@ export function ProceduralDemoPlayer({
         </div>
       </div>
 
-      {/* Viewport: 3D Three.js or 2D Canvas */}
+      {/* Viewport: VRM 3D, Procedural 3D, or 2D Canvas */}
       <div className="relative flex items-center justify-center bg-[#070b14]">
-        {renderMode === '3d' ? (
+        {activeRenderer === 'vrm' && exercise.demo3d ? (
+          <VrmExercisePlayer
+            exercise={exercise}
+            demo3d={exercise.demo3d}
+            progressRef={progressRef}
+            isPlaying={isPlaying}
+            speed={clampPlaybackSpeed(speed)}
+            showMuscleGlow={showMuscleGlow}
+            showAngles={showAngles}
+            cameraPreset={cameraPreset}
+            compact={compact}
+            onTick={handleTick3D}
+            onFallback={handleVrmFallback}
+          />
+        ) : activeRenderer === 'procedural3d' ? (
           <ProceduralDemoPlayer3D
             exercise={exercise}
             progressRef={progressRef}
             isPlaying={isPlaying}
-            speed={speed}
+            speed={clampPlaybackSpeed(speed)}
             showMuscleGlow={showMuscleGlow}
             cameraPreset={cameraPreset}
             compact={compact}
@@ -217,6 +269,12 @@ export function ProceduralDemoPlayer({
             height={compact ? 220 : 340}
             className="h-auto w-full max-w-full block"
           />
+        )}
+
+        {vrmFallbackNotice && renderMode === '3d' && (
+          <div className="pointer-events-none absolute top-3 left-3 max-w-[65%] rounded-md border border-slate-600/60 bg-slate-950/80 px-2.5 py-1 text-[10px] text-slate-300 backdrop-blur">
+            Aset VRM belum ditemukan — menggunakan fallback 3D prosedural.
+          </div>
         )}
 
         {/* 3D Camera preset pills */}
@@ -317,23 +375,23 @@ export function ProceduralDemoPlayer({
             </div>
           </div>
 
-          {/* Visual overlay toggles */}
-          {!compact && (
-            <div className="flex items-center gap-1.5">
-              {renderMode === '2d' && (
-                <button
-                  type="button"
-                  onClick={() => setShowAngles((v) => !v)}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                    showAngles
-                      ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
-                      : 'border-slate-700 bg-slate-800 text-slate-400'
-                  }`}
-                >
-                  <Compass className="h-3.5 w-3.5" />
-                  Sudut
-                </button>
-              )}
+            {/* Visual overlay toggles */}
+            {!compact && (
+              <div className="flex items-center gap-1.5">
+                {(renderMode === '2d' || activeRenderer === 'vrm') && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAngles((v) => !v)}
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                      showAngles
+                        ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                        : 'border-slate-700 bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    <Compass className="h-3.5 w-3.5" />
+                    Sudut
+                  </button>
+                )}
               <button
                 type="button"
                 onClick={() => setShowMuscleGlow((v) => !v)}
