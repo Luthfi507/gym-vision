@@ -4,9 +4,9 @@
 
 ## Key Features
 
-- **Interactive Muscle Anatomy Map (Front & Back SVG)**: Explore **6 primary muscle groups** (Chest, Back, Shoulders, Arms, Legs, Core) with detailed anatomy breakdowns, biomechanical functions, sub-muscle roles, and injury prevention tips.
+- **Interactive 3D & 2D Muscle Anatomy Map**: Rotate and zoom a sculpted 360° Three.js humanoid mannequin (with a 2D SVG fallback toggle) covering **6 primary muscle groups** (Chest, Back, Shoulders, Arms, Legs, Core) with detailed anatomy breakdowns, biomechanical functions, sub-muscle roles, and injury prevention tips.
 - **18 Guided Gym Exercises**: 3 exercises per muscle group with step-by-step execution cues, breathing guidance, target joint angles, and common mistakes with fixes.
-- **2D Procedural Exercise Animator ("Video" Player)**: Offline-ready, keyframe-interpolated biomechanical avatar player with Play/Pause, interactive timeline scrubber, speed control (`0.5x`, `1.0x`, `1.5x`), ideal joint angle arcs, and dynamic active-muscle glow.
+- **3D & 2D Procedural Exercise Animator ("Video" Player)**: Offline-ready Three.js articulated 3D mannequin with 3D gym props (bench, barbell, dumbbells, pull-up rig), 360° camera orbit & presets (`3D`, `Side`, `Front`), Play/Pause, timeline scrubber, speed control (`0.5x`, `1.0x`, `1.5x`), dynamic active-muscle glow, and a 2D angle-arc view toggle.
 - **AI Form Monitoring (Live Camera & Video Upload)**:
   - 33-landmark MediaPipe pose detection with Exponential Moving Average (EMA) smoothing.
   - Automated rep counting (state machine with hysteresis) and isometric hold timer (Forearm Plank).
@@ -16,6 +16,7 @@
 ## Tech Stack
 
 - **Framework**: Next.js 15 (App Router, Static Export `output: 'export'`) + React 19 + TypeScript
+- **3D Graphics**: Three.js + React Three Fiber (`@react-three/fiber`) + `@react-three/drei`
 - **Styling**: Tailwind CSS v4 + Lucide Icons
 - **Vision**: `@mediapipe/tasks-vision` (Pose Landmarker, bundled locally under `public/mediapipe/` for instant offline loading without external CDN requests)
 - **Mobile Packaging**: Capacitor 7 (`@capacitor/core`, `@capacitor/camera`)

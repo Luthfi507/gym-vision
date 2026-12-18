@@ -2,17 +2,45 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, RotateCw } from 'lucide-react';
+import dynamic from 'next/dynamic';
+import { ArrowRight, Box, Layers, RotateCw } from 'lucide-react';
 import { MUSCLE_GROUPS, MUSCLE_GROUP_MAP } from '@/data/muscles';
 import { getExercisesByMuscle } from '@/data/exercises';
 import { MuscleGroupId } from '@/types/exercise';
+import type { AnatomyCameraPreset } from './MuscleBodyMap3D';
+
+const MuscleBodyMap3D = dynamic(
+  () => import('./MuscleBodyMap3D').then((m) => m.MuscleBodyMap3D),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-[370px] w-full items-center justify-center rounded-xl border border-slate-800 bg-slate-950/70 text-xs text-slate-400">
+        Memuat Model Anatomi 3D...
+      </div>
+    ),
+  }
+);
 
 export function MuscleBodyMap() {
-  const [view, setView] = useState<'front' | 'back'>('front');
+  const [renderMode, setRenderMode] = useState<'3d' | '2d'>('3d');
+  const [view2D, setView2D] = useState<'front' | 'back'>('front');
+  const [cameraPreset, setCameraPreset] = useState<AnatomyCameraPreset>('iso');
   const [selected, setSelected] = useState<MuscleGroupId>('chest');
 
   const activeMuscle = MUSCLE_GROUP_MAP[selected];
   const exercises = getExercisesByMuscle(selected);
+
+  const handleSelectMuscle = (id: MuscleGroupId) => {
+    setSelected(id);
+    const m = MUSCLE_GROUP_MAP[id];
+    if (m.bodyView === 'back') {
+      setView2D('back');
+      setCameraPreset('back');
+    } else if (m.bodyView === 'front') {
+      setView2D('front');
+      if (cameraPreset === 'back') setCameraPreset('iso');
+    }
+  };
 
   const fillFor = (id: MuscleGroupId) => {
     const m = MUSCLE_GROUP_MAP[id];
@@ -24,135 +52,195 @@ export function MuscleBodyMap() {
 
   return (
     <div className="grid gap-6 lg:grid-cols-12">
-      {/* Left: Interactive SVG Body Map */}
+      {/* Left: Interactive 3D / 2D Body Map */}
       <div className="lg:col-span-5 flex flex-col items-center rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
-        <div className="mb-4 flex w-full items-center justify-between">
+        <div className="mb-3 flex w-full flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-white">Peta Anatomi Otot</h2>
+            <h2 className="text-sm font-semibold text-white">
+              Peta Anatomi Otot {renderMode === '3d' ? '3D' : '2D'}
+            </h2>
             <p className="text-xs text-slate-400">Ketuk area otot untuk mempelajari gerakan</p>
           </div>
-          <button
-            type="button"
-            onClick={() => setView((v) => (v === 'front' ? 'back' : 'front'))}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
-          >
-            <RotateCw className="h-3.5 w-3.5 text-emerald-400" />
-            {view === 'front' ? 'Tampak Depan' : 'Tampak Belakang'}
-          </button>
+
+          {/* 3D / 2D Switcher */}
+          <div className="flex items-center rounded-lg border border-slate-700 bg-slate-950 p-0.5">
+            <button
+              type="button"
+              onClick={() => setRenderMode('3d')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                renderMode === '3d'
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Box className="h-3 w-3" />
+              3D
+            </button>
+            <button
+              type="button"
+              onClick={() => setRenderMode('2d')}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                renderMode === '2d'
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Layers className="h-3 w-3" />
+              2D
+            </button>
+          </div>
         </div>
 
-        <svg
-          viewBox="0 0 220 400"
-          className="h-[340px] w-auto select-none"
-          role="img"
-          aria-label="Peta anatomi otot interaktif"
-        >
-          {/* Head & Neck silhouette */}
-          <circle cx="110" cy="36" r="20" fill="#1e293b" stroke="#475569" strokeWidth="2" />
-          <rect x="102" y="55" width="16" height="14" rx="4" fill="#1e293b" />
-
-          {/* SHOULDERS (Deltoids) */}
-          <g
-            onClick={() => setSelected('shoulders')}
-            className="cursor-pointer transition-opacity hover:opacity-100"
-          >
-            <ellipse
-              cx="66"
-              cy="86"
-              rx="16"
-              ry="14"
-              fill={fillFor('shoulders')}
-              fillOpacity={opacityFor('shoulders')}
-              stroke={selected === 'shoulders' ? '#fde68a' : '#475569'}
-              strokeWidth="2"
-            />
-            <ellipse
-              cx="154"
-              cy="86"
-              rx="16"
-              ry="14"
-              fill={fillFor('shoulders')}
-              fillOpacity={opacityFor('shoulders')}
-              stroke={selected === 'shoulders' ? '#fde68a' : '#475569'}
-              strokeWidth="2"
-            />
-          </g>
-
-          {/* ARMS (Biceps/Triceps) */}
-          <g
-            onClick={() => setSelected('arms')}
-            className="cursor-pointer transition-opacity hover:opacity-100"
-          >
-            <rect
-              x="44"
-              y="100"
-              width="20"
-              height="52"
-              rx="10"
-              fill={fillFor('arms')}
-              fillOpacity={opacityFor('arms')}
-              stroke={selected === 'arms' ? '#ddd6fe' : '#475569'}
-              strokeWidth="2"
-            />
-            <rect
-              x="156"
-              y="100"
-              width="20"
-              height="52"
-              rx="10"
-              fill={fillFor('arms')}
-              fillOpacity={opacityFor('arms')}
-              stroke={selected === 'arms' ? '#ddd6fe' : '#475569'}
-              strokeWidth="2"
-            />
-            {/* Forearms */}
-            <rect x="42" y="154" width="16" height="46" rx="8" fill="#1e293b" stroke="#334155" strokeWidth="1.5" />
-            <rect x="162" y="154" width="16" height="46" rx="8" fill="#1e293b" stroke="#334155" strokeWidth="1.5" />
-          </g>
-
-          {view === 'front' ? (
+        {/* Camera / View controls */}
+        <div className="mb-3 flex w-full items-center justify-end gap-1.5">
+          {renderMode === '3d' ? (
             <>
-              {/* CHEST */}
-              <g
-                onClick={() => setSelected('chest')}
-                className="cursor-pointer transition-opacity hover:opacity-100"
-              >
-                <path
-                  d="M78 74 Q110 70 142 74 L145 114 Q110 124 75 114 Z"
-                  fill={fillFor('chest')}
-                  fillOpacity={opacityFor('chest')}
-                  stroke={selected === 'chest' ? '#a7f3d0' : '#475569'}
-                  strokeWidth="2"
-                />
-              </g>
-
-              {/* CORE */}
-              <g
-                onClick={() => setSelected('core')}
-                className="cursor-pointer transition-opacity hover:opacity-100"
-              >
-                <rect
-                  x="82"
-                  y="122"
-                  width="56"
-                  height="74"
-                  rx="12"
-                  fill={fillFor('core')}
-                  fillOpacity={opacityFor('core')}
-                  stroke={selected === 'core' ? '#a5f3fc' : '#475569'}
-                  strokeWidth="2"
-                />
-                {/* Subtle abs lines */}
-                <line x1="110" y1="126" x2="110" y2="190" stroke="#0f172a" strokeOpacity="0.45" strokeWidth="2" />
-                <line x1="88" y1="146" x2="132" y2="146" stroke="#0f172a" strokeOpacity="0.45" strokeWidth="2" />
-                <line x1="88" y1="168" x2="132" y2="168" stroke="#0f172a" strokeOpacity="0.45" strokeWidth="2" />
-              </g>
+              {(
+                [
+                  { id: 'iso', label: '3D 360°' },
+                  { id: 'front', label: 'Depan' },
+                  { id: 'back', label: 'Belakang' },
+                ] as const
+              ).map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setCameraPreset(p.id)}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                    cameraPreset === p.id
+                      ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                      : 'border-slate-700 bg-slate-800/80 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
             </>
           ) : (
-            <>
-              {/* BACK (Lats & Traps) */}
+            <button
+              type="button"
+              onClick={() => setView2D((v) => (v === 'front' ? 'back' : 'front'))}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
+            >
+              <RotateCw className="h-3.5 w-3.5 text-emerald-400" />
+              {view2D === 'front' ? 'Tampak Depan' : 'Tampak Belakang'}
+            </button>
+          )}
+        </div>
+
+        {renderMode === '3d' ? (
+          <MuscleBodyMap3D
+            selected={selected}
+            onSelect={handleSelectMuscle}
+            cameraPreset={cameraPreset}
+          />
+        ) : (
+          <svg
+            viewBox="0 0 220 400"
+            className="h-[370px] w-auto select-none"
+            role="img"
+            aria-label="Peta anatomi otot interaktif"
+          >
+            {/* Head & Neck silhouette */}
+            <circle cx="110" cy="36" r="20" fill="#1e293b" stroke="#475569" strokeWidth="2" />
+            <rect x="102" y="55" width="16" height="14" rx="4" fill="#1e293b" />
+
+            {/* SHOULDERS */}
+            <g
+              onClick={() => handleSelectMuscle('shoulders')}
+              className="cursor-pointer transition-opacity hover:opacity-100"
+            >
+              <ellipse
+                cx="66"
+                cy="86"
+                rx="16"
+                ry="14"
+                fill={fillFor('shoulders')}
+                fillOpacity={opacityFor('shoulders')}
+                stroke={selected === 'shoulders' ? '#fde68a' : '#475569'}
+                strokeWidth="2"
+              />
+              <ellipse
+                cx="154"
+                cy="86"
+                rx="16"
+                ry="14"
+                fill={fillFor('shoulders')}
+                fillOpacity={opacityFor('shoulders')}
+                stroke={selected === 'shoulders' ? '#fde68a' : '#475569'}
+                strokeWidth="2"
+              />
+            </g>
+
+            {/* ARMS */}
+            <g
+              onClick={() => handleSelectMuscle('arms')}
+              className="cursor-pointer transition-opacity hover:opacity-100"
+            >
+              <rect
+                x="44"
+                y="100"
+                width="20"
+                height="52"
+                rx="10"
+                fill={fillFor('arms')}
+                fillOpacity={opacityFor('arms')}
+                stroke={selected === 'arms' ? '#ddd6fe' : '#475569'}
+                strokeWidth="2"
+              />
+              <rect
+                x="156"
+                y="100"
+                width="20"
+                height="52"
+                rx="10"
+                fill={fillFor('arms')}
+                fillOpacity={opacityFor('arms')}
+                stroke={selected === 'arms' ? '#ddd6fe' : '#475569'}
+                strokeWidth="2"
+              />
+              <rect x="42" y="154" width="16" height="46" rx="8" fill="#1e293b" stroke="#334155" strokeWidth="1.5" />
+              <rect x="162" y="154" width="16" height="46" rx="8" fill="#1e293b" stroke="#334155" strokeWidth="1.5" />
+            </g>
+
+            {view2D === 'front' ? (
+              <>
+                <g
+                  onClick={() => handleSelectMuscle('chest')}
+                  className="cursor-pointer transition-opacity hover:opacity-100"
+                >
+                  <path
+                    d="M78 74 Q110 70 142 74 L145 114 Q110 124 75 114 Z"
+                    fill={fillFor('chest')}
+                    fillOpacity={opacityFor('chest')}
+                    stroke={selected === 'chest' ? '#a7f3d0' : '#475569'}
+                    strokeWidth="2"
+                  />
+                </g>
+
+                <g
+                  onClick={() => handleSelectMuscle('core')}
+                  className="cursor-pointer transition-opacity hover:opacity-100"
+                >
+                  <rect
+                    x="82"
+                    y="122"
+                    width="56"
+                    height="74"
+                    rx="12"
+                    fill={fillFor('core')}
+                    fillOpacity={opacityFor('core')}
+                    stroke={selected === 'core' ? '#a5f3fc' : '#475569'}
+                    strokeWidth="2"
+                  />
+                  <line x1="110" y1="126" x2="110" y2="190" stroke="#0f172a" strokeOpacity="0.45" strokeWidth="2" />
+                  <line x1="88" y1="146" x2="132" y2="146" stroke="#0f172a" strokeOpacity="0.45" strokeWidth="2" />
+                  <line x1="88" y1="168" x2="132" y2="168" stroke="#0f172a" strokeOpacity="0.45" strokeWidth="2" />
+                </g>
+              </>
+            ) : (
               <g
-                onClick={() => setSelected('back')}
+                onClick={() => handleSelectMuscle('back')}
                 className="cursor-pointer transition-opacity hover:opacity-100"
               >
                 <path
@@ -164,64 +252,61 @@ export function MuscleBodyMap() {
                 />
                 <line x1="110" y1="70" x2="110" y2="180" stroke="#0f172a" strokeOpacity="0.45" strokeWidth="2" />
               </g>
-            </>
-          )}
+            )}
 
-          {/* Pelvis connector */}
-          <path d="M80 198 L140 198 L136 218 L84 218 Z" fill="#1e293b" stroke="#334155" strokeWidth="1.5" />
+            <path d="M80 198 L140 198 L136 218 L84 218 Z" fill="#1e293b" stroke="#334155" strokeWidth="1.5" />
 
-          {/* LEGS (Quads / Hamstrings / Glutes) */}
-          <g
-            onClick={() => setSelected('legs')}
-            className="cursor-pointer transition-opacity hover:opacity-100"
-          >
-            <rect
-              x="76"
-              y="214"
-              width="28"
-              height="84"
-              rx="12"
-              fill={fillFor('legs')}
-              fillOpacity={opacityFor('legs')}
-              stroke={selected === 'legs' ? '#fecdd3' : '#475569'}
-              strokeWidth="2"
-            />
-            <rect
-              x="116"
-              y="214"
-              width="28"
-              height="84"
-              rx="12"
-              fill={fillFor('legs')}
-              fillOpacity={opacityFor('legs')}
-              stroke={selected === 'legs' ? '#fecdd3' : '#475569'}
-              strokeWidth="2"
-            />
-            {/* Calves */}
-            <rect
-              x="79"
-              y="304"
-              width="22"
-              height="74"
-              rx="10"
-              fill={fillFor('legs')}
-              fillOpacity={opacityFor('legs') * 0.75}
-              stroke="#475569"
-              strokeWidth="1.5"
-            />
-            <rect
-              x="119"
-              y="304"
-              width="22"
-              height="74"
-              rx="10"
-              fill={fillFor('legs')}
-              fillOpacity={opacityFor('legs') * 0.75}
-              stroke="#475569"
-              strokeWidth="1.5"
-            />
-          </g>
-        </svg>
+            <g
+              onClick={() => handleSelectMuscle('legs')}
+              className="cursor-pointer transition-opacity hover:opacity-100"
+            >
+              <rect
+                x="76"
+                y="214"
+                width="28"
+                height="84"
+                rx="12"
+                fill={fillFor('legs')}
+                fillOpacity={opacityFor('legs')}
+                stroke={selected === 'legs' ? '#fecdd3' : '#475569'}
+                strokeWidth="2"
+              />
+              <rect
+                x="116"
+                y="214"
+                width="28"
+                height="84"
+                rx="12"
+                fill={fillFor('legs')}
+                fillOpacity={opacityFor('legs')}
+                stroke={selected === 'legs' ? '#fecdd3' : '#475569'}
+                strokeWidth="2"
+              />
+              <rect
+                x="79"
+                y="304"
+                width="22"
+                height="74"
+                rx="10"
+                fill={fillFor('legs')}
+                fillOpacity={opacityFor('legs') * 0.75}
+                stroke="#475569"
+                strokeWidth="1.5"
+              />
+              <rect
+                x="119"
+                y="304"
+                width="22"
+                height="74"
+                rx="10"
+                fill={fillFor('legs')}
+                fillOpacity={opacityFor('legs') * 0.75}
+                stroke="#475569"
+                strokeWidth="1.5"
+              />
+            </g>
+          </svg>
+        )}
 
         {/* Quick pill selector for easy mobile tapping */}
         <div className="mt-4 flex flex-wrap justify-center gap-1.5">
@@ -229,11 +314,7 @@ export function MuscleBodyMap() {
             <button
               key={m.id}
               type="button"
-              onClick={() => {
-                setSelected(m.id);
-                if (m.bodyView === 'back') setView('back');
-                if (m.bodyView === 'front') setView('front');
-              }}
+              onClick={() => handleSelectMuscle(m.id)}
               className={`rounded-full px-3 py-1 text-xs font-medium transition ${
                 selected === m.id
                   ? 'text-slate-950 shadow'
@@ -315,7 +396,7 @@ export function MuscleBodyMap() {
         </div>
 
         <div className="mt-6 flex items-center justify-between border-t border-slate-800 pt-4 text-xs text-slate-400">
-          <span>Dilengkapi animasi prosedural 2D + analisis MediaPipe</span>
+          <span>Dilengkapi animasi prosedural 3D 360° + analisis MediaPipe</span>
           <Link
             href={`/monitor/${exercises[0]?.id ?? 'squat'}`}
             className="font-semibold text-emerald-400 hover:text-emerald-300"
