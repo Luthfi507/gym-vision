@@ -41,6 +41,19 @@ interface RepUpdateResult {
 
 const MIN_VALID_REP_SCORE = 75;
 const MIN_LANDMARK_VISIBILITY = 0.45;
+const SIDE_SWITCH_VISIBILITY_MARGIN = 0.5;
+const LEFT_SIDE_VISIBILITY_INDICES = [
+  L.LEFT_SHOULDER,
+  L.LEFT_ELBOW,
+  L.LEFT_HIP,
+  L.LEFT_KNEE,
+];
+const RIGHT_SIDE_VISIBILITY_INDICES = [
+  L.RIGHT_SHOULDER,
+  L.RIGHT_ELBOW,
+  L.RIGHT_HIP,
+  L.RIGHT_KNEE,
+];
 
 const LANDMARK_LABELS: Record<number, string> = {
   [L.NOSE]: 'Kepala',
@@ -104,10 +117,16 @@ export class FormEvaluator {
   private repErrorReason: string | null = null;
   private holdSeconds = 0;
   private lastTimestampMs: number | null = null;
+  private dominantSide: 'left' | 'right' | null = null;
+  private hasWarnedUnsupported = false;
 
   constructor(exerciseId: string, smoothingAlpha = 0.45) {
     this.exerciseId = exerciseId;
     this.smoother = new PoseSmoother(smoothingAlpha);
+  }
+
+  getDominantSide(): 'left' | 'right' | null {
+    return this.dominantSide;
   }
 
   reset(): void {
@@ -121,6 +140,47 @@ export class FormEvaluator {
     this.repErrorReason = null;
     this.holdSeconds = 0;
     this.lastTimestampMs = null;
+    this.dominantSide = null;
+    this.hasWarnedUnsupported = false;
+  }
+
+  private resolveDominantSide(lm: Landmark[]): 'left' | 'right' {
+    if (this.dominantSide === null) {
+      this.dominantSide = pickDominantSide(
+        lm,
+        LEFT_SIDE_VISIBILITY_INDICES,
+        RIGHT_SIDE_VISIBILITY_INDICES
+      );
+      return this.dominantSide;
+    }
+
+    // Lock the active body side while a repetition is in progress
+    if (this.phase !== 'idle') {
+      return this.dominantSide;
+    }
+
+    const leftVis = LEFT_SIDE_VISIBILITY_INDICES.reduce(
+      (sum, idx) => sum + (lm[idx]?.visibility ?? 0.5),
+      0
+    );
+    const rightVis = RIGHT_SIDE_VISIBILITY_INDICES.reduce(
+      (sum, idx) => sum + (lm[idx]?.visibility ?? 0.5),
+      0
+    );
+
+    if (
+      this.dominantSide === 'left' &&
+      rightVis - leftVis >= SIDE_SWITCH_VISIBILITY_MARGIN
+    ) {
+      this.dominantSide = 'right';
+    } else if (
+      this.dominantSide === 'right' &&
+      leftVis - rightVis >= SIDE_SWITCH_VISIBILITY_MARGIN
+    ) {
+      this.dominantSide = 'left';
+    }
+
+    return this.dominantSide;
   }
 
   private resetCurrentRepTracking(): void {
@@ -173,7 +233,6 @@ export class FormEvaluator {
       };
     }
 
-    const lm = this.smoother.smooth(rawLandmarks);
     const dtSeconds =
       timestampMs !== undefined && this.lastTimestampMs !== null
         ? Math.max(0, Math.min(0.25, (timestampMs - this.lastTimestampMs) / 1000))
@@ -182,11 +241,8 @@ export class FormEvaluator {
       this.lastTimestampMs = timestampMs;
     }
 
-    const side = pickDominantSide(
-      lm,
-      [L.LEFT_SHOULDER, L.LEFT_ELBOW, L.LEFT_HIP, L.LEFT_KNEE],
-      [L.RIGHT_SHOULDER, L.RIGHT_ELBOW, L.RIGHT_HIP, L.RIGHT_KNEE]
-    );
+    const lm = this.smoother.smooth(rawLandmarks, dtSeconds);
+    const side = this.resolveDominantSide(lm);
 
     const idx =
       side === 'left'
@@ -1346,6 +1402,22 @@ export class FormEvaluator {
           Siku: Math.round(elbowAngle),
           Lutut: Math.round(kneeAngle),
         };
+        if (process.env.NODE_ENV !== 'production' && !this.hasWarnedUnsupported) {
+          this.hasWarnedUnsupported = true;
+          console.warn(
+            `[GymVision] Unsupported exerciseId "${this.exerciseId}" in FormEvaluator.evaluate().`
+          );
+        }
+        penalize(
+          {
+            id: 'unsupported-exercise',
+            jointIndices: [],
+            severity: 'error',
+            message: `Latihan "${this.exerciseId}" belum didukung oleh evaluator form.`,
+            cue: 'Latihan ini belum didukung untuk evaluasi otomatis',
+          },
+          100
+        );
       }
     }
 
