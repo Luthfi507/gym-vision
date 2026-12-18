@@ -6,19 +6,20 @@
 
 - **Interactive 3D & 2D Muscle Anatomy Map**: Rotate and zoom a sculpted 360° Three.js humanoid mannequin (with a 2D SVG fallback toggle) covering **6 primary muscle groups** (Chest, Back, Shoulders, Arms, Legs, Core) with detailed anatomy breakdowns, biomechanical functions, sub-muscle roles, and injury prevention tips.
 - **18 Guided Gym Exercises**: 3 exercises per muscle group with step-by-step execution cues, breathing guidance, target joint angles, and common mistakes with fixes.
-- **3D & 2D Procedural Exercise Animator ("Video" Player)**: Offline-ready Three.js articulated 3D mannequin with 3D gym props (bench, barbell, dumbbells, pull-up rig), 360° camera orbit & presets (`3D`, `Side`, `Front`), Play/Pause, timeline scrubber, speed control (`0.5x`, `1.0x`, `1.5x`), dynamic active-muscle glow, and a 2D angle-arc view toggle.
+- **3D & 2D Procedural Exercise Animator ("Video" Player)**: Self-contained Three.js articulated 3D mannequin with 3D gym props (bench, barbell, dumbbells, pull-up rig), 360° camera orbit & presets (`3D`, `Side`, `Front`), Play/Pause, timeline scrubber, speed control (`0.5x`, `1.0x`, `1.5x`), dynamic active-muscle glow, and a 2D angle-arc view toggle (no external video hosting required).
 - **AI Form Monitoring (Live Camera & Video Upload)**:
   - 33-landmark MediaPipe pose detection with Exponential Moving Average (EMA) smoothing.
   - Automated rep counting (state machine with hysteresis) and isometric hold timer (Forearm Plank).
   - Real-time Form Score (0–100), color-coded skeleton overlay (Green/Yellow/Red per joint), optional Ghost Overlay of ideal form, and debounced Web Speech API audio coaching.
-- **Local Workout History**: Save completed sessions and review historical form scores and recurring issues locally (`localStorage`).
+- **Local Workout History (with JSON Export & Import)**: Save up to 100 completed sessions locally (`localStorage`) with strict schema validation, quota error reporting, and JSON export/import backup.
+- **PWA & Caching**: Includes a versioned Service Worker (`public/sw.js`) that precaches the app shell/manifest/icons, caches `/mediapipe/**` assets (~16.5 MB WASM + pose model) on first request (cache-first), and uses network-first with cache fallback for pages. First-time web users need an internet connection to download the MediaPipe model before offline monitoring works; Capacitor native builds bundle all assets directly inside the app.
 
 ## Tech Stack
 
 - **Framework**: Next.js 15 (App Router, Static Export `output: 'export'`) + React 19 + TypeScript
 - **3D Graphics**: Three.js + React Three Fiber (`@react-three/fiber`) + `@react-three/drei`
 - **Styling**: Tailwind CSS v4 + Lucide Icons
-- **Vision**: `@mediapipe/tasks-vision` (Pose Landmarker, bundled locally under `public/mediapipe/` for instant offline loading without external CDN requests)
+- **Vision**: `@mediapipe/tasks-vision` (Pose Landmarker, served from local static assets under `public/mediapipe/` — ~16.5 MB total, cached on-demand by the Service Worker on web and bundled directly in Capacitor builds)
 - **Mobile Packaging**: Capacitor 7 (`@capacitor/core`, `@capacitor/camera`)
 - **Testing**: Vitest
 

@@ -25,7 +25,11 @@ import {
 } from 'lucide-react';
 import { ExerciseDefinition, TargetGoalType } from '@/types/exercise';
 import { FrameEvaluation, Landmark, POSE_CONNECTIONS } from '@/types/pose';
-import { getPoseLandmarker, preloadPoseLandmarker } from '@/lib/vision/poseLandmarker';
+import {
+  formatPoseLandmarkerError,
+  getPoseLandmarker,
+  MEDIAPIPE_APPROX_DOWNLOAD_MB,
+} from '@/lib/vision/poseLandmarker';
 import { FormEvaluator } from '@/lib/vision/formEvaluator';
 import { AudioCoach } from '@/lib/vision/audioFeedback';
 import { saveWorkoutSession } from '@/lib/storage/sessionStore';
@@ -75,6 +79,7 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
   const [modelStatus, setModelStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [modelError, setModelError] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isInsecureOrigin, setIsInsecureOrigin] = useState(false);
   const [rejectedNotice, setRejectedNotice] = useState<string | null>(null);
@@ -131,14 +136,20 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
     }
     let active = true;
     setModelStatus('loading');
-    preloadPoseLandmarker().then((lm) => {
-      if (!active) return;
-      if (lm) {
+    setModelError(null);
+    getPoseLandmarker()
+      .then(() => {
+        if (!active) return;
         setModelStatus('ready');
-      } else {
-        setModelStatus('idle');
-      }
-    });
+        setModelError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setModelStatus('error');
+        setModelError(
+          err instanceof Error ? err.message : formatPoseLandmarkerError(err)
+        );
+      });
     return () => {
       active = false;
     };
@@ -386,12 +397,11 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
 
         rafRef.current = requestAnimationFrame(processFrame);
       } catch (err) {
+        const message =
+          err instanceof Error ? err.message : formatPoseLandmarkerError(err);
         setModelStatus('error');
-        setErrorMsg(
-          err instanceof Error
-            ? `Gagal memuat MediaPipe Vision: ${err.message}`
-            : 'Gagal memuat model MediaPipe.'
-        );
+        setModelError(message);
+        setErrorMsg(message);
         setIsRunning(false);
       }
     },
@@ -976,13 +986,18 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
             )}
 
             {modelStatus === 'loading' && (
-              <div className="absolute top-3 left-3 rounded-lg bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-amber-300 backdrop-blur">
-                Menyiapkan model lokal MediaPipe...
+              <div className="absolute top-3 left-3 rounded-lg border border-amber-500/30 bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-amber-300 backdrop-blur">
+                Mengunduh / menyiapkan model AI (~{MEDIAPIPE_APPROX_DOWNLOAD_MB} MB)...
               </div>
             )}
             {modelStatus === 'ready' && !isRunning && (
               <div className="absolute top-3 left-3 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-3 py-1 text-[11px] font-medium text-emerald-300 backdrop-blur">
-                Model AI Lokal Siap (Offline)
+                Model AI Siap
+              </div>
+            )}
+            {modelStatus === 'error' && !isRunning && (
+              <div className="absolute top-3 left-3 max-w-[85%] rounded-lg border border-rose-500/40 bg-rose-950/90 px-3 py-1.5 text-[11px] font-medium text-rose-200 backdrop-blur">
+                Gagal memuat model AI{modelError ? `: ${modelError}` : ''}
               </div>
             )}
 
