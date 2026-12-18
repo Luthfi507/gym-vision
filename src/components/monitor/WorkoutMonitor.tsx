@@ -24,6 +24,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { ExerciseDefinition, TargetGoalType } from '@/types/exercise';
+import { formatCameraViewLabel } from '@/data/exercises';
 import { FrameEvaluation, Landmark, POSE_CONNECTIONS } from '@/types/pose';
 import {
   formatPoseLandmarkerError,
@@ -933,13 +934,49 @@ export function WorkoutMonitor({ exercise }: WorkoutMonitorProps) {
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/75 p-6 text-center backdrop-blur-xs">
                 {mode === 'camera' ? (
                   <>
-                    <Camera className="h-10 w-10 text-emerald-400" />
-                    <p className="mt-3 text-sm font-semibold text-white">
+                    <Camera className="h-9 w-9 text-emerald-400" />
+                    <p className="mt-2 text-sm font-semibold text-white">
                       Siap Memantau {exercise.name}
                     </p>
-                    <p className="mt-1 max-w-md text-xs text-slate-300">
-                      {exercise.cameraSetupTip}
-                    </p>
+                    <div className="mt-3 w-full max-w-md rounded-xl border border-slate-700/80 bg-slate-900/90 p-3 text-left text-[11px] shadow-lg">
+                      <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                        <span className="font-semibold text-slate-200">
+                          Panduan Penempatan Kamera
+                        </span>
+                        <span className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                          Arah: {formatCameraViewLabel(exercise.cameraView)}
+                        </span>
+                      </div>
+                      <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-slate-300">
+                        <div>
+                          <dt className="text-[10px] uppercase tracking-wider text-slate-400">
+                            Jarak
+                          </dt>
+                          <dd className="font-medium text-slate-100">
+                            {exercise.cameraGuidance.distance}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[10px] uppercase tracking-wider text-slate-400">
+                            Ketinggian
+                          </dt>
+                          <dd className="font-medium text-slate-100">
+                            {exercise.cameraGuidance.height}
+                          </dd>
+                        </div>
+                        <div className="col-span-2">
+                          <dt className="text-[10px] uppercase tracking-wider text-slate-400">
+                            Wajib Terlihat di Frame
+                          </dt>
+                          <dd className="font-medium text-slate-100">
+                            {exercise.cameraGuidance.visibleParts}
+                          </dd>
+                        </div>
+                      </dl>
+                      <p className="mt-2 border-t border-slate-800 pt-2 text-[11px] text-slate-300">
+                        {exercise.cameraSetupTip}
+                      </p>
+                    </div>
                     <button
                       type="button"
                       onClick={() => startCamera()}

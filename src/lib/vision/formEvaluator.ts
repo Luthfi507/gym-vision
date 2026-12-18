@@ -5,6 +5,8 @@ import {
   MovementPhase,
   POSE_LANDMARKS as L,
 } from '@/types/pose';
+import { EXERCISE_MAP } from '@/data/exercises';
+import { CameraView } from '@/types/exercise';
 import {
   calculateAngle,
   calculateAngle3D,
@@ -39,6 +41,51 @@ interface RepUpdateResult {
 
 const MIN_VALID_REP_SCORE = 75;
 const MIN_LANDMARK_VISIBILITY = 0.45;
+
+const LANDMARK_LABELS: Record<number, string> = {
+  [L.NOSE]: 'Kepala',
+  [L.LEFT_SHOULDER]: 'Bahu Kiri',
+  [L.RIGHT_SHOULDER]: 'Bahu Kanan',
+  [L.LEFT_ELBOW]: 'Siku Kiri',
+  [L.RIGHT_ELBOW]: 'Siku Kanan',
+  [L.LEFT_WRIST]: 'Pergelangan Kiri',
+  [L.RIGHT_WRIST]: 'Pergelangan Kanan',
+  [L.LEFT_HIP]: 'Pinggul Kiri',
+  [L.RIGHT_HIP]: 'Pinggul Kanan',
+  [L.LEFT_KNEE]: 'Lutut Kiri',
+  [L.RIGHT_KNEE]: 'Lutut Kanan',
+  [L.LEFT_ANKLE]: 'Pergelangan Kaki Kiri',
+  [L.RIGHT_ANKLE]: 'Pergelangan Kaki Kanan',
+};
+
+function getCameraDirectionCue(view: CameraView): {
+  directionPhrase: string;
+  shortCue: string;
+} {
+  if (view === 'side') {
+    return {
+      directionPhrase: 'Posisikan tubuh dari samping kamera',
+      shortCue: 'Posisikan tubuh dari samping kamera',
+    };
+  }
+  if (view === 'front') {
+    return {
+      directionPhrase: 'Hadap lurus ke kamera dari depan',
+      shortCue: 'Hadap lurus ke kamera dari depan',
+    };
+  }
+  return {
+    directionPhrase: 'Posisikan tubuh menghadap depan atau samping kamera',
+    shortCue: 'Hadap depan atau samping kamera',
+  };
+}
+
+function formatMissingJointNames(indices: number[]): string {
+  const names = Array.from(
+    new Set(indices.map((i) => LANDMARK_LABELS[i] ?? `Sendi #${i}`))
+  );
+  return names.join(', ');
+}
 
 /**
  * Stateful biomechanical evaluator for a single workout monitoring session.
@@ -84,19 +131,30 @@ export class FormEvaluator {
     this.repErrorReason = null;
   }
 
-  private hasRequiredVisibility(
+  private getMissingLandmarks(
     lm: Landmark[],
     indices: number[],
     minVisibility = MIN_LANDMARK_VISIBILITY
-  ): boolean {
-    return indices.every((i) => {
+  ): number[] {
+    return indices.filter((i) => {
       const point = lm[i];
-      return Boolean(point) && (point.visibility ?? 1) >= minVisibility;
+      return !point || (point.visibility ?? 1) < minVisibility;
     });
   }
 
   evaluate(rawLandmarks: Landmark[], timestampMs?: number): FrameEvaluation {
+    const exerciseMeta = EXERCISE_MAP[this.exerciseId];
+    const cameraView: CameraView = exerciseMeta?.cameraView ?? 'side';
+    const { directionPhrase, shortCue } = getCameraDirectionCue(cameraView);
+
     if (!rawLandmarks || rawLandmarks.length < 29) {
+      const partsHint = exerciseMeta?.cameraGuidance.visibleParts
+        ? ` agar ${exerciseMeta.cameraGuidance.visibleParts.toLowerCase()} terlihat penuh`
+        : ' agar seluruh tubuh terlihat penuh';
+      const distHint = exerciseMeta?.cameraGuidance.distance
+        ? ` (${exerciseMeta.cameraGuidance.distance})`
+        : '';
+
       return {
         repCount: this.repCount,
         invalidRepCount: this.invalidRepCount,
@@ -108,8 +166,8 @@ export class FormEvaluator {
             id: 'no-pose',
             jointIndices: [],
             severity: 'warning',
-            message: 'Tubuh belum terdeteksi penuh di kamera.',
-            cue: 'Mundur sedikit agar seluruh tubuh terlihat',
+            message: `Tubuh belum terdeteksi. ${directionPhrase}${distHint}${partsHint}.`,
+            cue: shortCue,
           },
         ],
       };
@@ -150,7 +208,9 @@ export class FormEvaluator {
           };
 
     const requiredIndices = this.getRequiredLandmarks(idx);
-    if (!this.hasRequiredVisibility(lm, requiredIndices)) {
+    const missingIndices = this.getMissingLandmarks(lm, requiredIndices);
+    if (missingIndices.length > 0) {
+      const missingText = formatMissingJointNames(missingIndices);
       return {
         repCount: this.repCount,
         invalidRepCount: this.invalidRepCount,
@@ -160,10 +220,10 @@ export class FormEvaluator {
         issues: [
           {
             id: 'low-visibility',
-            jointIndices: requiredIndices,
+            jointIndices: missingIndices,
             severity: 'warning',
-            message: 'Sendi utama belum terlihat jelas di kamera. Atur posisi agar seluruh tubuh terlihat.',
-            cue: 'Pastikan seluruh tubuh terlihat di kamera',
+            message: `Sendi belum terlihat jelas: ${missingText}. ${directionPhrase} agar semua sendi utama masuk frame.`,
+            cue: `${shortCue}, ${missingText} belum terlihat`,
           },
         ],
       };

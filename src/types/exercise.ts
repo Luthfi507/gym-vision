@@ -68,6 +68,14 @@ export interface ProceduralAnimationSpec {
   keyframes: ProceduralKeyframe[];
 }
 
+export type CameraView = 'side' | 'front' | 'either';
+
+export interface CameraGuidance {
+  distance: string;
+  height: string;
+  visibleParts: string;
+}
+
 export interface ExerciseDefinition {
   id: string;
   name: string;
@@ -75,8 +83,9 @@ export interface ExerciseDefinition {
   primaryMuscles: string[];
   secondaryMuscles: string[];
   difficulty: 'Beginner' | 'Intermediate' | 'Advanced';
-  cameraView: 'side' | 'front';
+  cameraView: CameraView;
   cameraSetupTip: string;
+  cameraGuidance: CameraGuidance;
   isIsometric?: boolean;
   targetAnglesSummary: string;
   education: {

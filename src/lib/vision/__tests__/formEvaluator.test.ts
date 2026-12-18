@@ -289,19 +289,39 @@ describe('FormEvaluator', () => {
     expect(afterLow.repRejectedThisFrame).toBe(true);
   });
 
-  it('does not count reps when required landmarks have low visibility', () => {
-    const evaluator = new FormEvaluator('squat', 1.0);
-    const occludedPose = makePose(
-      {
-        [L.LEFT_SHOULDER]: [0.43, 0.42],
-        [L.LEFT_HIP]: [0.55, 0.65],
-        [L.LEFT_KNEE]: [0.36, 0.67],
-        [L.LEFT_ANKLE]: [0.45, 0.92],
-      },
-      0.1
-    );
-    const res = evaluator.evaluate(occludedPose);
-    expect(res.issues.some((i) => i.id === 'low-visibility')).toBe(true);
+  it('reports exact missing joints and cameraView guidance on low-visibility and no-pose', () => {
+    const squatEval = new FormEvaluator('squat', 1.0);
+
+    // no-pose for side-view exercise should mention 'samping'
+    const noPoseSquat = squatEval.evaluate([]);
+    expect(noPoseSquat.issues[0]?.id).toBe('no-pose');
+    expect(noPoseSquat.issues[0]?.message.toLowerCase()).toContain('samping');
+
+    // no-pose for front-view exercise should mention 'depan'
+    const latRaiseEval = new FormEvaluator('lateral-raise', 1.0);
+    const noPoseFront = latRaiseEval.evaluate([]);
+    expect(noPoseFront.issues[0]?.id).toBe('no-pose');
+    expect(noPoseFront.issues[0]?.message.toLowerCase()).toContain('depan');
+
+    // low-visibility with legs cut off at bottom of frame should name the missing knee & ankle specifically
+    const partialPose = makePose({
+      [L.LEFT_SHOULDER]: [0.43, 0.42],
+      [L.LEFT_HIP]: [0.55, 0.65],
+      [L.LEFT_KNEE]: [0.36, 0.67],
+      [L.LEFT_ANKLE]: [0.45, 0.92],
+    });
+    partialPose[L.LEFT_KNEE].visibility = 0.1;
+    partialPose[L.LEFT_ANKLE].visibility = 0.1;
+    partialPose[L.RIGHT_KNEE].visibility = 0.1;
+    partialPose[L.RIGHT_ANKLE].visibility = 0.1;
+
+    const res = squatEval.evaluate(partialPose);
+    const lowVis = res.issues.find((i) => i.id === 'low-visibility');
+    expect(lowVis).toBeDefined();
+    expect(lowVis?.jointIndices).toEqual([L.LEFT_KNEE, L.LEFT_ANKLE]);
+    expect(lowVis?.message).toContain('Lutut Kiri');
+    expect(lowVis?.message).toContain('Pergelangan Kaki Kiri');
+    expect(lowVis?.message.toLowerCase()).toContain('samping');
     expect(res.repCount).toBe(0);
   });
 });

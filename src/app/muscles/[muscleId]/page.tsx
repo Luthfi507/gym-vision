@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ArrowLeft, Camera, PlayCircle, ShieldCheck } from 'lucide-react';
 import { MUSCLE_GROUPS, MUSCLE_GROUP_MAP } from '@/data/muscles';
-import { getExercisesByMuscle } from '@/data/exercises';
+import { formatCameraViewLabel, getExercisesByMuscle } from '@/data/exercises';
 import { MuscleGroupId } from '@/types/exercise';
 
 export function generateStaticParams() {
@@ -133,7 +133,7 @@ export default async function MuscleDetailPage({
                     {ex.difficulty}
                   </span>
                   <span className="text-[11px] text-slate-400">
-                    Kamera: {ex.cameraView === 'side' ? 'Samping' : 'Depan'}
+                    Kamera: {formatCameraViewLabel(ex.cameraView)}
                   </span>
                 </div>
                 <h3 className="mt-3 text-lg font-bold text-white">{ex.name}</h3>

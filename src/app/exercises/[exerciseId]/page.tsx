@@ -7,7 +7,7 @@ import {
   CheckCircle2,
   Wind,
 } from 'lucide-react';
-import { EXERCISES, EXERCISE_MAP } from '@/data/exercises';
+import { EXERCISES, EXERCISE_MAP, formatCameraViewLabel } from '@/data/exercises';
 import { MUSCLE_GROUP_MAP } from '@/data/muscles';
 import { ProceduralDemoPlayer } from '@/components/demo/ProceduralDemoPlayer';
 
@@ -60,7 +60,7 @@ export default async function ExerciseDetailPage({
             {exercise.difficulty}
           </span>
           <span className="rounded-full bg-slate-800 px-3 py-0.5 text-xs font-medium text-slate-300">
-            Rekomendasi Kamera: {exercise.cameraView === 'side' ? 'Samping' : 'Depan'}
+            Rekomendasi Kamera: {formatCameraViewLabel(exercise.cameraView)}
           </span>
         </div>
         <h1 className="mt-3 text-3xl font-extrabold text-white">{exercise.name}</h1>
