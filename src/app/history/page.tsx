@@ -1,19 +1,35 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Activity, Calendar, Trash2 } from 'lucide-react';
+import {
+  Activity,
+  AlertTriangle,
+  Calendar,
+  CheckCircle2,
+  Download,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { WorkoutSessionRecord } from '@/types/exercise';
 import { MUSCLE_GROUP_MAP } from '@/data/muscles';
 import {
   clearWorkoutSessions,
+  exportWorkoutSessionsJson,
   getLastMonitorExerciseId,
+  importWorkoutSessions,
   loadWorkoutSessions,
+  MAX_WORKOUT_SESSIONS,
 } from '@/lib/storage/sessionStore';
 
 export default function HistoryPage() {
   const [sessions, setSessions] = useState<WorkoutSessionRecord[]>([]);
   const [lastExerciseId, setLastExerciseId] = useState<string>('squat');
+  const [notice, setNotice] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setSessions(loadWorkoutSessions());
@@ -23,6 +39,67 @@ export default function HistoryPage() {
   const handleClear = () => {
     clearWorkoutSessions();
     setSessions([]);
+    setNotice({
+      type: 'success',
+      message: 'Seluruh riwayat lokal berhasil dihapus.',
+    });
+  };
+
+  const handleExport = () => {
+    const json = exportWorkoutSessionsJson(sessions);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `gymvision-history-${dateStamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+
+    setNotice({
+      type: 'success',
+      message: `${sessions.length} sesi berhasil diekspor ke JSON.`,
+    });
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    try {
+      const text = await file.text();
+      const result = importWorkoutSessions(text);
+      if (result.ok) {
+        setSessions(result.sessions);
+        const parts: string[] = [`${result.importedCount} sesi baru diimpor`];
+        if (result.duplicateCount > 0) {
+          parts.push(`${result.duplicateCount} duplikat dilewati`);
+        }
+        if (result.invalidCount > 0) {
+          parts.push(`${result.invalidCount} entri tidak valid diabaikan`);
+        }
+        setNotice({
+          type: 'success',
+          message: `Impor berhasil: ${parts.join(', ')} (maks. ${MAX_WORKOUT_SESSIONS} sesi terbaru).`,
+        });
+      } else {
+        setNotice({
+          type: 'error',
+          message: result.error ?? 'Gagal mengimpor file JSON.',
+        });
+      }
+    } catch {
+      setNotice({
+        type: 'error',
+        message: 'Gagal membaca file yang dipilih.',
+      });
+    } finally {
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    }
   };
 
   const avgAllScore =
@@ -38,21 +115,62 @@ export default function HistoryPage() {
         <div>
           <h1 className="text-2xl font-extrabold text-white">Riwayat Latihan Lokal</h1>
           <p className="text-xs text-slate-400">
-            Data tersimpan di perangkat Anda (localStorage) — siap dikembangkan ke cloud di fase berikutnya.
+            Data tersimpan di perangkat Anda (maks. {MAX_WORKOUT_SESSIONS} sesi di localStorage). Gunakan Ekspor/Impor JSON untuk backup atau pindah perangkat.
           </p>
         </div>
 
-        {sessions.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={handleClear}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-500/20"
+            onClick={handleExport}
+            disabled={sessions.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <Trash2 className="h-3.5 w-3.5" />
-            Hapus Semua
+            <Download className="h-3.5 w-3.5" />
+            Ekspor (JSON)
           </button>
-        )}
+
+          <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3.5 py-2 text-xs font-semibold text-sky-300 transition hover:bg-sky-500/25">
+            <Upload className="h-3.5 w-3.5" />
+            Impor
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={handleImportFile}
+              className="hidden"
+            />
+          </label>
+
+          {sessions.length > 0 && (
+            <button
+              type="button"
+              onClick={handleClear}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-500/20"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Hapus Semua
+            </button>
+          )}
+        </div>
       </div>
+
+      {notice && (
+        <div
+          className={`flex items-center gap-2 rounded-xl border p-3 text-xs ${
+            notice.type === 'success'
+              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+              : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+          }`}
+        >
+          {notice.type === 'success' ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+          ) : (
+            <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+          )}
+          <span>{notice.message}</span>
+        </div>
+      )}
 
       {/* Summary Stats */}
       <div className="grid gap-3 sm:grid-cols-3">
@@ -76,7 +194,7 @@ export default function HistoryPage() {
           <Activity className="h-10 w-10 text-slate-600" />
           <p className="mt-3 text-sm font-semibold text-white">Belum ada riwayat sesi</p>
           <p className="mt-1 max-w-sm text-xs text-slate-400">
-            Mulai latihan menggunakan Live Camera atau Upload Video lalu klik &ldquo;Simpan Sesi&rdquo; untuk melihat statistik perkembangan form Anda.
+            Mulai latihan menggunakan Live Camera atau Upload Video lalu klik &ldquo;Simpan Sesi&rdquo;, atau klik &ldquo;Impor&rdquo; untuk memuat backup JSON Anda.
           </p>
           <Link
             href={`/monitor/${lastExerciseId}`}
@@ -116,25 +234,27 @@ export default function HistoryPage() {
                   >
                     {s.exerciseName}
                   </Link>
-                  {s.targetSets !== undefined && s.targetGoalType && s.targetGoalValue !== undefined && (
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-                      <span className="rounded-md border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-slate-200">
-                        Target: {s.completedSets ?? 1}/{s.targetSets} Sesi •{' '}
-                        {s.targetGoalType === 'reps'
-                          ? `${s.targetGoalValue} Reps`
-                          : `${s.targetGoalValue} Detik`}
-                      </span>
-                      <span
-                        className={`rounded-md px-2 py-0.5 font-semibold ${
-                          s.goalAchieved
-                            ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                            : 'bg-slate-800 text-slate-400 border border-slate-700'
-                        }`}
-                      >
-                        {s.goalAchieved ? 'Target Tercapai' : 'Belum Tercapai'}
-                      </span>
-                    </div>
-                  )}
+                  {s.targetSets !== undefined &&
+                    s.targetGoalType &&
+                    s.targetGoalValue !== undefined && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="rounded-md border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-slate-200">
+                          Target: {s.completedSets ?? 1}/{s.targetSets} Sesi •{' '}
+                          {s.targetGoalType === 'reps'
+                            ? `${s.targetGoalValue} Reps`
+                            : `${s.targetGoalValue} Detik`}
+                        </span>
+                        <span
+                          className={`rounded-md px-2 py-0.5 font-semibold ${
+                            s.goalAchieved
+                              ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                              : 'bg-slate-800 text-slate-400 border border-slate-700'
+                          }`}
+                        >
+                          {s.goalAchieved ? 'Target Tercapai' : 'Belum Tercapai'}
+                        </span>
+                      </div>
+                    )}
                   {s.topIssues.length > 0 && (
                     <div className="mt-2 space-y-1">
                       <p className="text-[11px] font-semibold text-amber-300">

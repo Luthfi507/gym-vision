@@ -1,28 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FormEvaluator } from '@/lib/vision/formEvaluator';
 import { Landmark, POSE_LANDMARKS as L } from '@/types/pose';
-
-function blankPose(visibility = 1): Landmark[] {
-  return Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility }));
-}
-
-function makePose(
-  overrides: Partial<Record<number, [number, number] | [number, number, number]>>,
-  visibility = 1
-): Landmark[] {
-  const pose = blankPose(visibility);
-  for (const [k, coords] of Object.entries(overrides)) {
-    if (coords) {
-      pose[Number(k)] = {
-        x: coords[0],
-        y: coords[1],
-        z: coords[2] ?? 0,
-        visibility,
-      };
-    }
-  }
-  return pose;
-}
+import { makePose } from './poseBuilder';
 
 describe('FormEvaluator', () => {
   it('counts a full good Squat rep and rejects a bad-form Squat rep', () => {
@@ -289,19 +268,151 @@ describe('FormEvaluator', () => {
     expect(afterLow.repRejectedThisFrame).toBe(true);
   });
 
-  it('does not count reps when required landmarks have low visibility', () => {
+  it('reports exact missing joints and cameraView guidance on low-visibility and no-pose', () => {
+    const squatEval = new FormEvaluator('squat', 1.0);
+
+    // no-pose for side-view exercise should mention 'samping'
+    const noPoseSquat = squatEval.evaluate([]);
+    expect(noPoseSquat.issues[0]?.id).toBe('no-pose');
+    expect(noPoseSquat.issues[0]?.message.toLowerCase()).toContain('samping');
+
+    // no-pose for front-view exercise should mention 'depan'
+    const latRaiseEval = new FormEvaluator('lateral-raise', 1.0);
+    const noPoseFront = latRaiseEval.evaluate([]);
+    expect(noPoseFront.issues[0]?.id).toBe('no-pose');
+    expect(noPoseFront.issues[0]?.message.toLowerCase()).toContain('depan');
+
+    // low-visibility with legs cut off at bottom of frame should name the missing knee & ankle specifically
+    const partialPose = makePose({
+      [L.LEFT_SHOULDER]: [0.43, 0.42],
+      [L.LEFT_HIP]: [0.55, 0.65],
+      [L.LEFT_KNEE]: [0.36, 0.67],
+      [L.LEFT_ANKLE]: [0.45, 0.92],
+    });
+    partialPose[L.LEFT_KNEE].visibility = 0.1;
+    partialPose[L.LEFT_ANKLE].visibility = 0.1;
+    partialPose[L.RIGHT_KNEE].visibility = 0.1;
+    partialPose[L.RIGHT_ANKLE].visibility = 0.1;
+
+    const res = squatEval.evaluate(partialPose);
+    const lowVis = res.issues.find((i) => i.id === 'low-visibility');
+    expect(lowVis).toBeDefined();
+    expect(lowVis?.jointIndices).toEqual([L.LEFT_KNEE, L.LEFT_ANKLE]);
+    expect(lowVis?.message).toContain('Lutut Kiri');
+    expect(lowVis?.message).toContain('Pergelangan Kaki Kiri');
+    expect(lowVis?.message.toLowerCase()).toContain('samping');
+    expect(res.repCount).toBe(0);
+  });
+
+  it('locks dominant side during an active rep and applies hysteresis margin when idle', () => {
     const evaluator = new FormEvaluator('squat', 1.0);
-    const occludedPose = makePose(
-      {
+
+    const setSideVis = (pose: Landmark[], leftVis: number, rightVis: number) => {
+      for (const idx of [L.LEFT_SHOULDER, L.LEFT_ELBOW, L.LEFT_HIP, L.LEFT_KNEE, L.LEFT_ANKLE]) {
+        pose[idx].visibility = leftVis;
+      }
+      for (const idx of [L.RIGHT_SHOULDER, L.RIGHT_ELBOW, L.RIGHT_HIP, L.RIGHT_KNEE, L.RIGHT_ANKLE]) {
+        pose[idx].visibility = rightVis;
+      }
+      return pose;
+    };
+
+    const standingLeft = setSideVis(
+      makePose({
+        [L.LEFT_SHOULDER]: [0.5, 0.25],
+        [L.LEFT_HIP]: [0.5, 0.55],
+        [L.LEFT_KNEE]: [0.5, 0.75],
+        [L.LEFT_ANKLE]: [0.5, 0.95],
+      }),
+      0.95,
+      0.7
+    );
+    evaluator.evaluate(standingLeft, 1000);
+    expect(evaluator.getDominantSide()).toBe('left');
+
+    // Enter active rep ('eccentric') on left side
+    const eccentricLeft = setSideVis(
+      makePose({
+        [L.LEFT_SHOULDER]: [0.46, 0.34],
+        [L.LEFT_HIP]: [0.53, 0.6],
+        [L.LEFT_KNEE]: [0.42, 0.69],
+        [L.LEFT_ANKLE]: [0.48, 0.93],
+      }),
+      0.95,
+      0.7
+    );
+    const eccRes = evaluator.evaluate(eccentricLeft, 1050);
+    expect(eccRes.phase).toBe('eccentric');
+    expect(evaluator.getDominantSide()).toBe('left');
+
+    // Mid-rep (bottom squat): even if right side suddenly has much higher visibility,
+    // dominant side must remain locked to 'left' until rep returns to idle.
+    const bottomRightHigher = setSideVis(
+      makePose({
         [L.LEFT_SHOULDER]: [0.43, 0.42],
         [L.LEFT_HIP]: [0.55, 0.65],
         [L.LEFT_KNEE]: [0.36, 0.67],
         [L.LEFT_ANKLE]: [0.45, 0.92],
-      },
-      0.1
+      }),
+      0.65,
+      0.99
     );
-    const res = evaluator.evaluate(occludedPose);
-    expect(res.issues.some((i) => i.id === 'low-visibility')).toBe(true);
-    expect(res.repCount).toBe(0);
+    const midRes = evaluator.evaluate(bottomRightHigher, 1100);
+    expect(midRes.phase).toBe('bottom');
+    expect(evaluator.getDominantSide()).toBe('left');
+
+    // Complete rep back to idle with minor fluctuation (rightVis - leftVis = 0.2 < 0.5 margin)
+    const idleMinorFluctuation = setSideVis(
+      makePose({
+        [L.LEFT_SHOULDER]: [0.5, 0.25],
+        [L.LEFT_HIP]: [0.5, 0.55],
+        [L.LEFT_KNEE]: [0.5, 0.75],
+        [L.LEFT_ANKLE]: [0.5, 0.95],
+      }),
+      0.85,
+      0.9
+    );
+    const doneRes = evaluator.evaluate(idleMinorFluctuation, 1200);
+    expect(doneRes.repCount).toBe(1);
+    expect(doneRes.phase).toBe('idle');
+    expect(evaluator.getDominantSide()).toBe('left');
+
+    // Still idle with small margin (0.2 total) -> must stay 'left'
+    evaluator.evaluate(idleMinorFluctuation, 1300);
+    expect(evaluator.getDominantSide()).toBe('left');
+
+    // Now in idle with clear margin (rightVis - leftVis = 4*(0.95 - 0.6) = 1.4 >= 0.5) -> switches to 'right'
+    const idleStrongRight = setSideVis(
+      makePose({
+        [L.RIGHT_SHOULDER]: [0.5, 0.25],
+        [L.RIGHT_HIP]: [0.5, 0.55],
+        [L.RIGHT_KNEE]: [0.5, 0.75],
+        [L.RIGHT_ANKLE]: [0.5, 0.95],
+      }),
+      0.6,
+      0.95
+    );
+    evaluator.evaluate(idleStrongRight, 1400);
+    expect(evaluator.getDominantSide()).toBe('right');
+  });
+
+  it('returns unsupported-exercise issue (score 0) and warns in dev for unknown exercise IDs', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const evaluator = new FormEvaluator('unknown-exercise-xyz', 1.0);
+    const pose = makePose({
+      [L.LEFT_SHOULDER]: [0.5, 0.25],
+      [L.LEFT_ELBOW]: [0.5, 0.45],
+      [L.LEFT_WRIST]: [0.5, 0.65],
+      [L.LEFT_HIP]: [0.5, 0.55],
+      [L.LEFT_KNEE]: [0.5, 0.75],
+      [L.LEFT_ANKLE]: [0.5, 0.95],
+    });
+
+    const res = evaluator.evaluate(pose, 1000);
+    expect(res.formScore).toBe(0);
+    expect(res.issues.some((i) => i.id === 'unsupported-exercise')).toBe(true);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+
+    warnSpy.mockRestore();
   });
 });

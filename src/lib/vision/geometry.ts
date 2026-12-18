@@ -82,34 +82,53 @@ export function pickDominantSide(
   return leftVis >= rightVis ? 'left' : 'right';
 }
 
+const DEFAULT_FRAME_DT_SECONDS = 1 / 30;
+
 /**
- * Exponential Moving Average (EMA) smoother for 33 MediaPipe pose landmarks
- * to reduce high-frequency camera jitter.
+ * Time-based Exponential Moving Average (EMA) smoother for 33 MediaPipe pose landmarks.
+ * Uses a continuous-time constant (tau) so smoothing response is consistent across
+ * 30 fps, 60 fps, or variable frame rates while remaining backward-compatible with
+ * per-frame alpha construction (`new PoseSmoother(alpha)`).
  */
 export class PoseSmoother {
-  private alpha: number;
+  private baseAlpha: number;
+  private timeConstantSeconds: number;
   private prev: Landmark[] | null = null;
 
-  constructor(alpha = 0.45) {
-    this.alpha = Math.max(0.05, Math.min(1, alpha));
+  constructor(alpha = 0.45, referenceDtSeconds = DEFAULT_FRAME_DT_SECONDS) {
+    this.baseAlpha = Math.max(0.05, Math.min(1, alpha));
+    if (this.baseAlpha >= 1) {
+      this.timeConstantSeconds = 0;
+    } else {
+      const refDt = Math.max(1e-4, referenceDtSeconds);
+      this.timeConstantSeconds = -refDt / Math.log(1 - this.baseAlpha);
+    }
   }
 
   reset(): void {
     this.prev = null;
   }
 
-  smooth(current: Landmark[]): Landmark[] {
+  private getEffectiveAlpha(dtSeconds?: number): number {
+    if (this.timeConstantSeconds <= 0) return 1;
+    if (dtSeconds === undefined) return this.baseAlpha;
+    const safeDt = Math.max(1e-4, Math.min(0.25, dtSeconds));
+    return 1 - Math.exp(-safeDt / this.timeConstantSeconds);
+  }
+
+  smooth(current: Landmark[], dtSeconds?: number): Landmark[] {
     if (!this.prev || this.prev.length !== current.length) {
       this.prev = current.map((lm) => ({ ...lm }));
       return this.prev;
     }
 
+    const alpha = this.getEffectiveAlpha(dtSeconds);
     const smoothed = current.map((lm, i) => {
       const p = this.prev![i];
       return {
-        x: this.alpha * lm.x + (1 - this.alpha) * p.x,
-        y: this.alpha * lm.y + (1 - this.alpha) * p.y,
-        z: this.alpha * lm.z + (1 - this.alpha) * p.z,
+        x: alpha * lm.x + (1 - alpha) * p.x,
+        y: alpha * lm.y + (1 - alpha) * p.y,
+        z: alpha * lm.z + (1 - alpha) * p.z,
         visibility: lm.visibility,
       };
     });

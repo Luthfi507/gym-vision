@@ -45,4 +45,19 @@ describe('geometry utilities', () => {
     const third = smoother.smooth([pt(1.0, 0.0)]);
     expect(third[0].x).toBeCloseTo(0.75, 4);
   });
+
+  it('produces frame-rate-independent smoothing at 30 fps vs 60 fps', () => {
+    const smoother30 = new PoseSmoother(0.45);
+    const smoother60 = new PoseSmoother(0.45);
+
+    smoother30.smooth([pt(0.0, 0.0)], 1 / 30);
+    smoother60.smooth([pt(0.0, 0.0)], 1 / 60);
+
+    // Advance 1/30s in a single 30fps step vs two 60fps steps
+    const after30 = smoother30.smooth([pt(1.0, 0.0)], 1 / 30);
+    smoother60.smooth([pt(1.0, 0.0)], 1 / 60);
+    const after60 = smoother60.smooth([pt(1.0, 0.0)], 1 / 60);
+
+    expect(after60[0].x).toBeCloseTo(after30[0].x, 5);
+  });
 });

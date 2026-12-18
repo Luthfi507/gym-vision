@@ -68,6 +68,39 @@ export interface ProceduralAnimationSpec {
   keyframes: ProceduralKeyframe[];
 }
 
+export type CameraView = 'side' | 'front' | 'either';
+
+export interface CameraGuidance {
+  distance: string;
+  height: string;
+  visibleParts: string;
+}
+
+export type Demo3DCameraPreset = 'side' | 'front' | 'three-quarter';
+
+export interface VrmTargetAngleArc {
+  /** Proximal VRM humanoid bone name (e.g. 'leftUpperLeg') */
+  a: string;
+  /** Vertex VRM humanoid bone name (e.g. 'leftLowerLeg') */
+  b: string;
+  /** Distal VRM humanoid bone name (e.g. 'leftFoot') */
+  c: string;
+  label: string;
+}
+
+export interface ExerciseDemo3DConfig {
+  /** Path relative to public/, e.g. "/models/character.vrm" */
+  model: string;
+  /** Path relative to public/, e.g. "/models/squat.vrma" */
+  clip: string;
+  loop: boolean;
+  cameraPreset: Demo3DCameraPreset;
+  /** Optional mesh-name substrings to tint with subtle emissive highlight if separated */
+  highlightMeshHints?: string[];
+  /** Target joint angles rendered as thin 3D arcs/lines on the VRM rig */
+  targetAngleArcs?: VrmTargetAngleArc[];
+}
+
 export interface ExerciseDefinition {
   id: string;
   name: string;
@@ -75,10 +108,12 @@ export interface ExerciseDefinition {
   primaryMuscles: string[];
   secondaryMuscles: string[];
   difficulty: 'Beginner' | 'Intermediate' | 'Advanced';
-  cameraView: 'side' | 'front';
+  cameraView: CameraView;
   cameraSetupTip: string;
+  cameraGuidance: CameraGuidance;
   isIsometric?: boolean;
   targetAnglesSummary: string;
+  demo3d?: ExerciseDemo3DConfig;
   education: {
     overview: string;
     anatomyFocus: string;

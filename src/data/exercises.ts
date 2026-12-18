@@ -1,4 +1,5 @@
 import {
+  CameraView,
   ExerciseDefinition,
   JointPoint,
   MuscleGroupId,
@@ -100,6 +101,11 @@ export const EXERCISES: ExerciseDefinition[] = [
     difficulty: 'Beginner',
     cameraView: 'side',
     cameraSetupTip: 'Letakkan kamera dari samping setinggi lantai agar seluruh garis tubuh dari kepala hingga kaki terlihat jelas.',
+    cameraGuidance: {
+      distance: '2–2.5 meter di samping matras',
+      height: 'Rendah (20–40 cm dari lantai)',
+      visibleParts: 'Bahu, siku, pergelangan tangan, pinggul, hingga pergelangan kaki',
+    },
     targetAnglesSummary: 'Siku ≤ 90° di posisi bawah, garis bahu–pinggul–kaki lurus (165°–185°).',
     education: {
       overview:
@@ -205,6 +211,11 @@ export const EXERCISES: ExerciseDefinition[] = [
     difficulty: 'Intermediate',
     cameraView: 'side',
     cameraSetupTip: 'Posisikan kamera dari samping bench sehingga lintasan siku, pergelangan, dan bahu terlihat jelas.',
+    cameraGuidance: {
+      distance: '1.8–2.2 meter di samping bench',
+      height: 'Setinggi permukaan bench (50–70 cm)',
+      visibleParts: 'Bahu, siku, pergelangan tangan, dan torso atas',
+    },
     targetAnglesSummary: 'Siku turun hingga ~80°–90°, dorong vertikal lurus hingga 165°–175°.',
     education: {
       overview:
@@ -297,6 +308,11 @@ export const EXERCISES: ExerciseDefinition[] = [
     difficulty: 'Intermediate',
     cameraView: 'front',
     cameraSetupTip: 'Hadapkan tubuh lurus ke kamera dari depan agar simetri bukaan dan pertemuan kedua lengan terukur.',
+    cameraGuidance: {
+      distance: '2–2.5 meter lurus di depan tubuh',
+      height: 'Setinggi dada (120–140 cm)',
+      visibleParts: 'Kedua bahu, kedua siku, dan kedua pergelangan tangan',
+    },
     targetAnglesSummary: 'Siku sedikit menekuk stabil (145°–165°), kedua tangan bertemu di depan dada.',
     education: {
       overview:
@@ -411,6 +427,11 @@ export const EXERCISES: ExerciseDefinition[] = [
     difficulty: 'Intermediate',
     cameraView: 'side',
     cameraSetupTip: 'Posisikan kamera dari samping agar sudut kemiringan punggung (hinge) dan tarikan siku terpantau.',
+    cameraGuidance: {
+      distance: '2–2.5 meter di samping tubuh',
+      height: 'Setinggi pinggul (80–100 cm)',
+      visibleParts: 'Bahu, siku, pergelangan tangan, pinggul, dan lutut',
+    },
     targetAnglesSummary: 'Kemiringan torso 35°–60° stabil, punggung rata, siku ditarik melewati garis torso.',
     education: {
       overview:
@@ -508,6 +529,11 @@ export const EXERCISES: ExerciseDefinition[] = [
     difficulty: 'Advanced',
     cameraView: 'front',
     cameraSetupTip: 'Posisikan kamera dari depan atau belakang agar kedua siku, bahu, dan ketinggian tarikan terlihat penuh.',
+    cameraGuidance: {
+      distance: '2.2–2.8 meter di depan/belakang bar',
+      height: 'Setinggi dada (120–140 cm)',
+      visibleParts: 'Kedua bahu, kedua siku, kedua pergelangan, dan pinggul',
+    },
     targetAnglesSummary: 'Ekstensi penuh di atas (≥ 155°), tarik hingga siku ≤ 75° secara simetris.',
     education: {
       overview:
@@ -620,6 +646,11 @@ export const EXERCISES: ExerciseDefinition[] = [
     difficulty: 'Beginner',
     cameraView: 'side',
     cameraSetupTip: 'Posisikan kamera dari samping agar ketinggian siku sejajar bahu dan posisi tubuh tegak terlihat.',
+    cameraGuidance: {
+      distance: '1.8–2.2 meter di samping tubuh',
+      height: 'Setinggi bahu (130–150 cm)',
+      visibleParts: 'Bahu, siku, pergelangan tangan, dan pinggul',
+    },
     targetAnglesSummary: 'Siku ditarik setinggi bahu hingga sudut siku ≤ 90°, torso tetap tegak.',
     education: {
       overview:
@@ -714,8 +745,13 @@ export const EXERCISES: ExerciseDefinition[] = [
     primaryMuscles: ['Anterior Deltoid', 'Lateral Deltoid'],
     secondaryMuscles: ['Triceps Brachii', 'Upper Trapezius', 'Core'],
     difficulty: 'Intermediate',
-    cameraView: 'front',
-    cameraSetupTip: 'Posisikan kamera dari depan (atau sedikit serong) agar ekstensi kedua lengan di atas kepala terlihat penuh.',
+    cameraView: 'either',
+    cameraSetupTip: 'Posisikan kamera dari depan (atau sedikit serong/samping) agar ekstensi lengan di atas kepala dan ketegakan torso terlihat penuh.',
+    cameraGuidance: {
+      distance: '2.2–2.8 meter dari tubuh',
+      height: 'Setinggi dada (120–140 cm)',
+      visibleParts: 'Pinggul, bahu, siku, hingga pergelangan tangan di atas kepala',
+    },
     targetAnglesSummary: 'Siku mulai ~80° di bahu, dorong lurus ke atas hingga ≥ 165° tanpa condong ke belakang.',
     education: {
       overview:
@@ -828,6 +864,11 @@ export const EXERCISES: ExerciseDefinition[] = [
     difficulty: 'Beginner',
     cameraView: 'front',
     cameraSetupTip: 'Hadap langsung ke kamera dari depan dengan jarak cukup agar rentangan kedua lengan terlihat penuh.',
+    cameraGuidance: {
+      distance: '2.2–2.8 meter lurus di depan tubuh',
+      height: 'Setinggi dada (120–140 cm)',
+      visibleParts: 'Kedua pinggul, kedua bahu, kedua siku, dan kedua pergelangan',
+    },
     targetAnglesSummary: 'Angkat lengan hingga sudut bahu 80°–95° (sejajar bahu), siku sedikit menekuk.',
     education: {
       overview:
@@ -940,6 +981,11 @@ export const EXERCISES: ExerciseDefinition[] = [
     difficulty: 'Beginner',
     cameraView: 'side',
     cameraSetupTip: 'Posisikan kamera dari samping agar sudut angkatan lengan ke depan dan kestabilan torso terlihat.',
+    cameraGuidance: {
+      distance: '2–2.5 meter di samping tubuh',
+      height: 'Setinggi dada (120–140 cm)',
+      visibleParts: 'Pinggul, bahu, siku, dan pergelangan tangan',
+    },
     targetAnglesSummary: 'Angkat lengan ke depan hingga ~85°–95° sejajar bahu, torso tetap tegak.',
     education: {
       overview:
@@ -1032,6 +1078,11 @@ export const EXERCISES: ExerciseDefinition[] = [
     difficulty: 'Beginner',
     cameraView: 'side',
     cameraSetupTip: 'Posisikan kamera dari samping agar sudut fleksi siku dan kestabilan lengan atas (tidak mengayun) terdeteksi.',
+    cameraGuidance: {
+      distance: '1.8–2.2 meter di samping tubuh',
+      height: 'Setinggi siku/dada (110–135 cm)',
+      visibleParts: 'Bahu, siku, pergelangan tangan, dan pinggul',
+    },
     targetAnglesSummary: 'Siku terkunci di sisi tubuh, tekuk penuh ≤ 50°, luruskan terkontrol ≥ 155°.',
     education: {
       overview:
@@ -1124,6 +1175,11 @@ export const EXERCISES: ExerciseDefinition[] = [
     difficulty: 'Beginner',
     cameraView: 'side',
     cameraSetupTip: 'Posisikan kamera dari samping untuk memantau stabilitas siku dan rentang gerak fleksi.',
+    cameraGuidance: {
+      distance: '1.8–2.2 meter di samping tubuh',
+      height: 'Setinggi siku/dada (110–135 cm)',
+      visibleParts: 'Bahu, siku, pergelangan tangan, dan pinggul',
+    },
     targetAnglesSummary: 'Genggaman netral (ibu jari ke atas), siku diam di samping tubuh, fleksi ≤ 50°.',
     education: {
       overview:
@@ -1211,6 +1267,11 @@ export const EXERCISES: ExerciseDefinition[] = [
     difficulty: 'Intermediate',
     cameraView: 'side',
     cameraSetupTip: 'Posisikan kamera dari samping agar lengan atas yang tegak di samping telinga dan ekstensi siku terlihat jelas.',
+    cameraGuidance: {
+      distance: '2–2.5 meter di samping tubuh',
+      height: 'Setinggi bahu (130–150 cm)',
+      visibleParts: 'Pinggul, bahu, siku, hingga pergelangan di atas kepala',
+    },
     targetAnglesSummary: 'Lengan atas tegak di atas kepala, tekuk siku ≤ 75°, luruskan penuh ≥ 160°.',
     education: {
       overview:
@@ -1307,7 +1368,33 @@ export const EXERCISES: ExerciseDefinition[] = [
     difficulty: 'Beginner',
     cameraView: 'side',
     cameraSetupTip: 'Posisikan kamera dari samping agar kedalaman pinggul terhadap lutut dan kemiringan torso terlihat penuh.',
+    cameraGuidance: {
+      distance: '2.2–2.8 meter di samping tubuh',
+      height: 'Setinggi pinggul (80–100 cm)',
+      visibleParts: 'Bahu, pinggul, lutut, hingga pergelangan kaki',
+    },
     targetAnglesSummary: 'Sudut lutut ≤ 95° di bawah (paha sejajar lantai), torso tegak (< 45° lean), tumit menapak.',
+    demo3d: {
+      model: '/models/character.vrm',
+      clip: '/models/squat.vrma',
+      loop: true,
+      cameraPreset: 'side',
+      highlightMeshHints: ['quad', 'glute', 'thigh', 'leg'],
+      targetAngleArcs: [
+        {
+          a: 'leftUpperLeg',
+          b: 'leftLowerLeg',
+          c: 'leftFoot',
+          label: 'Lutut ≤ 95°',
+        },
+        {
+          a: 'chest',
+          b: 'hips',
+          c: 'leftUpperLeg',
+          label: 'Pinggul',
+        },
+      ],
+    },
     education: {
       overview:
         'Gerakan compound paling fundamental untuk melatih kekuatan seluruh tubuh bagian bawah, mobilitas pinggul, dan stabilitas core.',
@@ -1404,6 +1491,11 @@ export const EXERCISES: ExerciseDefinition[] = [
     difficulty: 'Intermediate',
     cameraView: 'side',
     cameraSetupTip: 'Posisikan kamera dari samping agar pola hip hinge, sudut lutut stabil, dan kelurusan punggung terdeteksi.',
+    cameraGuidance: {
+      distance: '2.2–2.8 meter di samping tubuh',
+      height: 'Setinggi pinggul (80–100 cm)',
+      visibleParts: 'Bahu, pinggul, lutut, hingga pergelangan kaki',
+    },
     targetAnglesSummary: 'Hip hinge hingga sudut pinggul 80°–105°, lutut sedikit menekuk stabil (150°–172°).',
     education: {
       overview:
@@ -1499,6 +1591,11 @@ export const EXERCISES: ExerciseDefinition[] = [
     difficulty: 'Beginner',
     cameraView: 'side',
     cameraSetupTip: 'Posisikan kamera dari samping agar sudut 90° pada kedua lutut dan ketegakan torso terlihat jelas.',
+    cameraGuidance: {
+      distance: '2.5–3 meter di samping tubuh',
+      height: 'Setinggi pinggul (80–100 cm)',
+      visibleParts: 'Bahu, pinggul, kedua lutut, hingga pergelangan kaki',
+    },
     targetAnglesSummary: 'Lutut depan turun hingga ~90°, torso tetap tegak vertikal.',
     education: {
       overview:
@@ -1596,6 +1693,11 @@ export const EXERCISES: ExerciseDefinition[] = [
     difficulty: 'Beginner',
     cameraView: 'side',
     cameraSetupTip: 'Letakkan kamera di samping matras agar garis lurus bahu, pinggul, dan pergelangan kaki terukur akurat.',
+    cameraGuidance: {
+      distance: '2–2.5 meter di samping matras',
+      height: 'Rendah (20–35 cm dari lantai)',
+      visibleParts: 'Bahu, siku, pinggul, lutut, hingga pergelangan kaki',
+    },
     isIsometric: true,
     targetAnglesSummary: 'Tahan garis bahu–pinggul–pergelangan kaki lurus (165°–185°), siku tepat di bawah bahu.',
     education: {
@@ -1689,6 +1791,11 @@ export const EXERCISES: ExerciseDefinition[] = [
     difficulty: 'Intermediate',
     cameraView: 'side',
     cameraSetupTip: 'Posisikan kamera dari samping matras agar sudut angkatan kaki (0°–90°) terlihat penuh.',
+    cameraGuidance: {
+      distance: '2–2.5 meter di samping matras',
+      height: 'Rendah (30–50 cm dari lantai)',
+      visibleParts: 'Bahu, pinggul, lutut, hingga pergelangan kaki',
+    },
     targetAnglesSummary: 'Angkat kaki lurus hingga sudut pinggul ≤ 105°, turunkan terkontrol tanpa membanting.',
     education: {
       overview:
@@ -1777,6 +1884,11 @@ export const EXERCISES: ExerciseDefinition[] = [
     difficulty: 'Beginner',
     cameraView: 'side',
     cameraSetupTip: 'Posisikan kamera dari samping matras agar elevasi bahu dan sudut torso-panggul terukur.',
+    cameraGuidance: {
+      distance: '1.8–2.2 meter di samping matras',
+      height: 'Rendah (30–50 cm dari lantai)',
+      visibleParts: 'Bahu, pinggul, dan lutut yang ditekuk',
+    },
     targetAnglesSummary: 'Angkat bahu & tulang belikat dari lantai (fleksi perut terkontrol), hindari menarik leher.',
     education: {
       overview:
@@ -1865,4 +1977,10 @@ export const EXERCISE_MAP: Record<string, ExerciseDefinition> = EXERCISES.reduce
 
 export function getExercisesByMuscle(muscleId: MuscleGroupId): ExerciseDefinition[] {
   return EXERCISES.filter((ex) => ex.muscleGroupId === muscleId);
+}
+
+export function formatCameraViewLabel(view: CameraView): string {
+  if (view === 'side') return 'Samping';
+  if (view === 'front') return 'Depan';
+  return 'Depan / Samping';
 }
