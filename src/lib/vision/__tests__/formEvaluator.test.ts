@@ -1,28 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { FormEvaluator } from '@/lib/vision/formEvaluator';
 import { Landmark, POSE_LANDMARKS as L } from '@/types/pose';
-
-function blankPose(visibility = 1): Landmark[] {
-  return Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility }));
-}
-
-function makePose(
-  overrides: Partial<Record<number, [number, number] | [number, number, number]>>,
-  visibility = 1
-): Landmark[] {
-  const pose = blankPose(visibility);
-  for (const [k, coords] of Object.entries(overrides)) {
-    if (coords) {
-      pose[Number(k)] = {
-        x: coords[0],
-        y: coords[1],
-        z: coords[2] ?? 0,
-        visibility,
-      };
-    }
-  }
-  return pose;
-}
+import { makePose } from './poseBuilder';
 
 describe('FormEvaluator', () => {
   it('counts a full good Squat rep and rejects a bad-form Squat rep', () => {
